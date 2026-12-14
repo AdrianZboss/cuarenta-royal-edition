@@ -2,7 +2,20 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.4.2"
+const VERSION = "0.4.3"
+const Salon = preload("res://src/salon.gd")
+var intro_panel: Control
+var history_panel: Control
+var archive: Array = []
+var match_started = ""
+var gesture_velocity = Vector2.ZERO
+var gesture_time = 0
+var launch_velocity = Vector2.ZERO
+var launch_card = -1
+var premium_fx = true
+var intro_enabled = true
+var mobile_capture_label: Label
+var table_ambient: ColorRect
 const Academy = preload("res://src/academy.gd")
 const TableEffects = preload("res://src/table_effects.gd")
 const NativeUpdate = preload("res://src/native_update.gd")
@@ -141,6 +154,7 @@ func _ready() -> void:
 	make_world()
 	make_ui()
 	load_stats()
+	load_archive()
 	show_menu()
 	academy = Academy.new()
 	ui.add_child(academy)
@@ -154,7 +168,14 @@ func _ready() -> void:
 	if portrait:
 		get_window().size_changed.connect(request_mobile_resize)
 		refresh_mobile.call_deferred()
-	check_update.call_deferred()
+	if intro_enabled:
+		intro_panel=Salon.new()
+		ui.add_child(intro_panel)
+		intro_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		intro_panel.closed.connect(func(): check_update.call_deferred(),CONNECT_ONE_SHOT)
+		intro_panel.play_intro(portrait)
+	else:
+		check_update.call_deferred()
 
 func make_world() -> void:
 	var dimensions = Vector2(mobile_w,mobile_h) if portrait else Vector2(1600,900)
@@ -173,6 +194,14 @@ func make_world() -> void:
 	table_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(table_panel)
 	if portrait: mobile_felt = table_panel
+	table_ambient=ColorRect.new()
+	table_ambient.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	table_ambient.position=table_panel.position+Vector2(3,3)
+	table_ambient.size=table_panel.size-Vector2(6,6)
+	var ambient_mat=ShaderMaterial.new()
+	ambient_mat.shader=preload("res://src/felt.gdshader")
+	table_ambient.material=ambient_mat
+	add_child(table_ambient)
 	card_root = Node2D.new()
 	card_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(card_root)
@@ -239,9 +268,23 @@ func place(c: int, pos: Vector2, angle: float, face: bool, scale_value: float = 
 	node.get_node("Highlight").visible = marked
 	node.z_index = layer + (25 if c == selected else 0)
 	var t = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	t.tween_property(node,"position",pos,duration).set_delay(delay)
-	t.tween_property(node,"rotation",angle,duration).set_delay(delay)
-	t.tween_property(node,"scale",Vector2.ONE*scale_value,duration).set_delay(delay)
+	if c==launch_card:
+		var start: Vector2=node.position
+		var start_angle: float=node.rotation
+		var start_scale: Vector2=node.scale
+		var bend=Vector2(clampf(launch_velocity.x*.075,-90.0,90.0),-minf(105.0,start.distance_to(pos)*.32))
+		t.tween_method(func(f: float):
+			var arc=sin(f*PI)
+			node.position=start.lerp(pos,f)+bend*arc
+			node.rotation=lerpf(start_angle,angle,f)+arc*.12
+			node.scale=start_scale.lerp(Vector2.ONE*scale_value,f)*(1.0+arc*.12)
+		,0.0,1.0,duration).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		launch_card=-1
+		launch_velocity=Vector2.ZERO
+	else:
+		t.tween_property(node,"position",pos,duration).set_delay(delay)
+		t.tween_property(node,"rotation",angle,duration).set_delay(delay)
+		t.tween_property(node,"scale",Vector2.ONE*scale_value,duration).set_delay(delay)
 	card_tweens[c] = t
 
 func redraw(dealing: bool = false, duration: float = 0.30) -> void:
@@ -257,7 +300,8 @@ func redraw(dealing: bool = false, duration: float = 0.30) -> void:
 			var c = hand[i]
 			var target = hand_target(p,i,hand.size())
 			var pos: Vector2 = target.pos
-			if p == 0 and c == selected: pos.y -= (22 if portrait else 26)
+			if p == 0 and c == selected: pos.y -= (28 if portrait else 26)
+			if p==0 and c==selected and effects_on: target.scale *= 1.045
 			place(c,pos,target.angle,p == 0 or open_hands,target.scale,i*.055 if dealing else 0.0,130+i,duration)
 	for side in range(2):
 		for i in range(piles[side].size()):
@@ -569,10 +613,10 @@ func measure_mobile() -> void:
 	if safe.size.x>0 and safe.size.y>0 and absf(float(screen.y)-physical.y)<100.0:
 		safe_top = clampf(float(safe.position.y)/factor+8.0,12.0,96.0)
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
-	footer_top = mobile_h-safe_bottom-65.0
-	coach_top = footer_top-10.0-clampf(mobile_h*.252,324.0,420.0)
-	board_top = safe_top+224.0
-	board_bottom = coach_top-10.0
+	footer_top = mobile_h-safe_bottom-70.0
+	coach_top = footer_top-14.0-clampf(mobile_h*.285,366.0,445.0)
+	board_top = safe_top+213.0
+	board_bottom = coach_top-14.0
 
 func set_mobile_rect(control: Control, rect: Rect2) -> void:
 	control.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -593,10 +637,12 @@ func refresh_mobile() -> void:
 	mobile_base.size=Vector2(mobile_w,mobile_h)
 	mobile_felt.position=Vector2(12,board_top)
 	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
+	table_ambient.position=mobile_felt.position+Vector2(3,3)
+	table_ambient.size=mobile_felt.size-Vector2(6,6)
 	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,148))
-	set_mobile_rect(mobile_info,Rect2(12,safe_top+156,mobile_w-24,60))
-	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-10))
-	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,65))
+	set_mobile_rect(mobile_info,Rect2(12,safe_top+158,mobile_w-24,45))
+	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-14))
+	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,70))
 	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-245,mobile_w,27))
 	set_mobile_rect(mobile_board_label,Rect2(0,board_top+10,mobile_w,23))
 	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))
@@ -605,7 +651,7 @@ func refresh_mobile() -> void:
 func make_portrait_ui() -> void:
 	ui.theme.default_font_size = 23
 	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+148))
-	var header_col = vbox(mobile_header,3)
+	var header_col = vbox(mobile_header,5)
 	var header = HBoxContainer.new()
 	header.add_theme_constant_override("separation",8)
 	header_col.add_child(header)
@@ -629,14 +675,17 @@ func make_portrait_ui() -> void:
 		tag.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		top_line.add_child(tag)
 		score_tags.append(tag)
-		var number=text_label("00 / 40",34,GOLD if side==0 else Color("e2e6ef"))
+		var number=text_label("00 / 40",38,GOLD if side==0 else Color("e2e6ef"))
 		top_line.add_child(number)
 		score_labels.append(number)
 		var bar=ProgressBar.new()
 		bar.max_value=40.0
 		bar.show_percentage=false
 		bar.custom_minimum_size.y=8
-		bar.add_theme_stylebox_override("background",style(Color("30313a"),Color("30313a"),4))
+		var track=StyleBoxFlat.new()
+		track.bg_color=Color("30313a")
+		track.set_corner_radius_all(4)
+		bar.add_theme_stylebox_override("background",track)
 		var fill=StyleBoxFlat.new()
 		fill.bg_color=GOLD if side==0 else Color("a8b5cc")
 		fill.set_corner_radius_all(4)
@@ -660,7 +709,7 @@ func make_portrait_ui() -> void:
 	mobile_hand_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(mobile_hand_label)
 	coach_panel = panel_at(ui,Vector4.ZERO,Vector4(12,coach_top,mobile_w-12,footer_top-10))
-	var cb = vbox(coach_panel,6)
+	var cb = vbox(coach_panel,10)
 	var line = HBoxContainer.new()
 	line.add_theme_constant_override("separation",8)
 	cb.add_child(line)
@@ -673,25 +722,29 @@ func make_portrait_ui() -> void:
 	line.add_child(read_button)
 	read_button.hide()
 	mobile_lesson_scroll = ScrollContainer.new()
-	mobile_lesson_scroll.custom_minimum_size.y = 105
+	mobile_lesson_scroll.custom_minimum_size.y = 104
 	mobile_lesson_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mobile_lesson_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cb.add_child(mobile_lesson_scroll)
-	coach_text = text_label("",22)
+	coach_text = text_label("",21)
+	coach_text.add_theme_constant_override("line_spacing",5)
 	coach_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	coach_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mobile_lesson_scroll.add_child(coach_text)
+	mobile_capture_label=text_label("CAPTURA  /  ELIGE UNA OPCIÓN",15,Color("b8a17b"))
+	cb.add_child(mobile_capture_label)
 	mobile_capture_scroll = ScrollContainer.new()
-	mobile_capture_scroll.custom_minimum_size.y = 75
+	mobile_capture_scroll.custom_minimum_size.y = 76
 	mobile_capture_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cb.add_child(mobile_capture_scroll)
 	options_box = HBoxContainer.new()
 	options_box.add_theme_constant_override("separation",8)
 	mobile_capture_scroll.add_child(options_box)
 	play_button = button("JUGAR CARTA",human_play)
-	play_button.custom_minimum_size.y = 58
-	play_button.add_theme_stylebox_override("normal",style(Color("43351d"),GOLD))
-	play_button.add_theme_color_override("font_color",Color("fff0c6"))
+	play_button.custom_minimum_size.y = 62
+	play_button.add_theme_stylebox_override("normal",style(Color("b38a48"),Color("f0d59a"),12))
+	play_button.add_theme_color_override("font_color",Color("110e0a"))
+	play_button.add_theme_color_override("font_hover_color",Color("110e0a"))
 	cb.add_child(play_button)
 	mobile_footer = panel_at(ui,Vector4.ZERO,Vector4(12,footer_top,mobile_w-12,mobile_h-safe_bottom))
 	var br = HBoxContainer.new()
@@ -733,24 +786,24 @@ func toggle_sound() -> void:
 	if sound_on: play_sound("play")
 
 func show_history() -> void:
-	var dialog = AcceptDialog.new()
-	dialog.title = "Historial de la mesa"
-	var body = RichTextLabel.new()
-	body.custom_minimum_size = Vector2(580,420)
-	body.text = "\n\n".join(PackedStringArray(history))
-	dialog.add_child(body)
-	dialog.confirmed.connect(dialog.queue_free)
-	dialog.canceled.connect(dialog.queue_free)
-	add_child(dialog)
-	dialog.popup_centered()
+	if is_instance_valid(history_panel):
+		history_panel.queue_free()
+	history_panel=Salon.new()
+	ui.add_child(history_panel)
+	history_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	history_panel.show_journal(history.duplicate(),archive.duplicate(true),stats.duplicate(),scores.duplicate(),portrait)
 
 func make_menu() -> void:
 	menu = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-328,-550,328,550) if portrait else Vector4(-320,-435,320,435))
-	var box = vbox(menu,10)
+	var menu_scroll=ScrollContainer.new()
+	menu_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	menu.add_child(menu_scroll)
+	var box = vbox(menu_scroll,13)
+	box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.4.2",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.4.3",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -779,6 +832,7 @@ func make_menu() -> void:
 	resume_button = button("Continuar partida guardada",resume_match)
 	box.add_child(resume_button)
 	box.add_child(button("Ajustes",func(): settings_panel.show()))
+	box.add_child(button("Historial y estadísticas",show_history))
 	update_button = button("Buscar actualización",check_update)
 	box.add_child(update_button)
 	update_status = text_label("Versión "+VERSION,18,GOLD)
@@ -838,6 +892,7 @@ func start_match() -> void:
 	active = true
 	busy = false
 	history = []
+	match_started=Time.get_datetime_string_from_system(false,true)
 	menu.hide()
 	victory.hide()
 	new_hand()
@@ -943,7 +998,7 @@ func deal() -> void:
 
 func add_log(s: String) -> void:
 	history.append(s)
-	if history.size() > 150: history.pop_front()
+	if history.size() > 600: history.pop_front()
 
 func award(side: int, pts: int) -> void:
 	if pts <= 0 or winner >= 0: return
@@ -973,6 +1028,7 @@ func finish(side: int) -> void:
 	if f: f.store_string(JSON.stringify(stats))
 	if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	add_log("¡CUARENTA! Victoria de %s" % ("tu equipo" if side == 0 else "los rivales"))
+	archive_match(side)
 	victory_text.text = ("¡CUARENTA!\nVICTORIA REAL" if side == 0 else "FIN DE LA PARTIDA\nGANA EL RIVAL") + "\n%d  :  %d\nVictorias: %d / %d" % [scores[0],scores[1],stats.wins,stats.played]
 	victory.show()
 	play_sound("win")
@@ -988,8 +1044,11 @@ func flash(s: String) -> void:
 	if is_instance_valid(fx_tween): fx_tween.kill()
 	fx.text = s
 	fx.modulate = Color(1,1,1,1)
+	fx.pivot_offset=fx.size/2.0
+	fx.scale=Vector2.ONE*.86 if effects_on else Vector2.ONE
 	fx.show()
 	fx_tween = create_tween()
+	if effects_on: fx_tween.tween_property(fx,"scale",Vector2.ONE,.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	fx_tween.tween_interval(timing(1.8,1.0,.3))
 	fx_tween.tween_property(fx,"modulate:a",0.0,timing(.35,.3,.18))
 	fx_tween.tween_callback(fx.hide)
@@ -1066,8 +1125,14 @@ func execute_move(p: int, c: int, opt: Dictionary) -> void:
 	var displayed = table.duplicate()
 	displayed.append(c)
 	stage("CARTA EN JUEGO", "%s juega %s." % [names[p],Rules.card_name(c)],names[p])
-	var travel = timing(.72,.55,.20)
+	var travel = timing(.78,.60,.24)
+	if p==0 and portrait and launch_card==c:
+		travel=clampf(480.0/maxf(550.0,launch_velocity.length()),.30,.64)
+	elif effects_on and premium_fx:
+		launch_card=c
+		launch_velocity=Vector2(0,-350)
 	layout_table(displayed,travel,c)
+	if effects_on: table_effects.follow_card(c,travel)
 	await get_tree().create_timer(travel+.04).timeout
 	if token != generation: return
 	play_sound("play")
@@ -1096,12 +1161,13 @@ func execute_move(p: int, c: int, opt: Dictionary) -> void:
 		await wait_reading(timing(3.35,1.8,.40) if coach_on else timing(1.55,1.0,.32),token)
 		if token != generation: return
 		stage("RECOGIENDO", "%s recoge %d cartas para su cartón. %d puntos por esta jugada." % [names[p],opt.take.size()+1,opt.points],names[p])
-		var sweep = timing(.94,.68,.24)
+		var sweep = timing(1.06,.78,.28)
 		var stagger = timing(.10,.065,.025)
 		var captured = opt.take.duplicate()
 		captured.append(c)
 		var pile_pos = pile_position(p%2)
 		for i in range(captured.size()):
+			if effects_on and premium_fx: table_effects.follow_card(captured[i],sweep+i*stagger)
 			place(captured[i],pile_pos+Vector2(0,-(piles[p%2].size()+i)*.5),0,true,.56,i*stagger,190+i,sweep)
 		await get_tree().create_timer(sweep+stagger*maxi(0,captured.size()-1)+.06).timeout
 		if token != generation: return
@@ -1301,7 +1367,7 @@ func save_match() -> void:
 	if not active or winner>=0 or busy or turn!=0: return
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"deck":deck,"hands":hands,"table":table,"piles":piles,"scores":scores,"dealer":dealer,"turn":turn,"last":last,"last_player":last_player,"rounds":rounds,"pending_bonus":pending_bonus,"deal_number":deal_number,"hand_number":hand_number,"history":history,"seats":seats,"profile":profile_id,"level":level,"open_hands":open_hands}))
+		f.store_string(JSON.stringify({"deck":deck,"hands":hands,"table":table,"piles":piles,"scores":scores,"dealer":dealer,"turn":turn,"last":last,"last_player":last_player,"rounds":rounds,"pending_bonus":pending_bonus,"deal_number":deal_number,"hand_number":hand_number,"history":history,"match_started":match_started,"seats":seats,"profile":profile_id,"level":level,"open_hands":open_hands}))
 
 func int_array(data: Array) -> Array:
 	var out = []
@@ -1324,6 +1390,7 @@ func resume_match() -> void:
 	dealer=int(d.dealer); turn=int(d.turn); last=int(d.last); last_player=int(d.last_player)
 	rounds=int_array(d.rounds); pending_bonus=int_array(d.pending_bonus)
 	deal_number=int(d.deal_number); hand_number=int(d.hand_number); history=d.history
+	match_started=str(d.get("match_started",Time.get_datetime_string_from_system(false,true)))
 	seats=int(d.seats); profile_id=int(d.profile); cfg=Rules.profile(profile_id); level=int(d.level); open_hands=bool(d.open_hands)
 	menu_mode.select(0 if seats==2 else 1); menu_difficulty.select(level); menu_profile.select(profile_id); menu_visible.button_pressed=open_hands
 	selected=-1; choices=[]; winner=-1; active=true; busy=false
@@ -1365,14 +1432,20 @@ func load_preferences() -> void:
 			volume_level = clampf(float(d.get("volume",0.80)),0.0,1.0)
 			effects_on=bool(d.get("effects",true))
 			swipe_on=bool(d.get("swipe",true))
+			premium_fx=bool(d.get("premium_fx",true))
+			intro_enabled=bool(d.get("intro",true))
 
 func save_preferences() -> void:
 	var f = FileAccess.open("user://noir_settings.json",FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on}))
+	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on,"premium_fx":premium_fx,"intro":intro_enabled}))
 
 func make_settings() -> void:
 	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-490,320,490) if portrait else Vector4(-300,-420,300,420))
-	var b = vbox(settings_panel,9)
+	var setting_scroll=ScrollContainer.new()
+	setting_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	settings_panel.add_child(setting_scroll)
+	var b = vbox(setting_scroll,11)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	b.add_child(text_label("AJUSTES NOIR",32,GOLD))
 	b.add_child(text_label("Ritmo y rendimiento",22))
 	if portrait:
@@ -1426,6 +1499,16 @@ func make_settings() -> void:
 	light.button_pressed=effects_on
 	light.toggled.connect(func(value: bool): effects_on=value; save_preferences())
 	b.add_child(light)
+	var premium=CheckButton.new()
+	premium.text="Efectos de lujo · estelas y brillo"
+	premium.button_pressed=premium_fx
+	premium.toggled.connect(func(value: bool): premium_fx=value; save_preferences())
+	b.add_child(premium)
+	var opening=CheckButton.new()
+	opening.text="Intro cinematográfica"
+	opening.button_pressed=intro_enabled
+	opening.toggled.connect(func(value: bool): intro_enabled=value; save_preferences())
+	b.add_child(opening)
 	if portrait:
 		var gesture=CheckButton.new()
 		gesture.text="Lanzar cartas con el dedo"
@@ -1509,7 +1592,7 @@ func open_update_download() -> void:
 		OS.shell_open(update_link)
 
 func can_touch_card() -> bool:
-	return active and turn==0 and not busy and winner<0 and not menu.visible and not rules_panel.visible and not settings_panel.visible and not victory.visible and (not is_instance_valid(academy) or not academy.visible) and (not is_instance_valid(native_update) or not native_update.visible)
+	return active and turn==0 and not busy and winner<0 and not menu.visible and not rules_panel.visible and not settings_panel.visible and not victory.visible and (not is_instance_valid(academy) or not academy.visible) and (not is_instance_valid(native_update) or not native_update.visible) and (not is_instance_valid(history_panel) or not history_panel.visible) and (not is_instance_valid(intro_panel) or not intro_panel.visible)
 
 func card_at_point(pos: Vector2) -> int:
 	var best=-1
@@ -1534,6 +1617,8 @@ func _input(event: InputEvent) -> void:
 			touch_index=event.index
 			touch_card=c
 			touch_start=event.position
+			gesture_velocity=Vector2.ZERO
+			gesture_time=Time.get_ticks_msec()
 			touch_offset=card_nodes[c].position-event.position
 			touch_dragging=false
 			if selected!=c: select_card(c)
@@ -1541,24 +1626,46 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.index==touch_index:
 			var c=touch_card
-			var launch=touch_dragging and not event.canceled and can_touch_card() and selected==c and touch_start.y-event.position.y>85.0 and event.position.y<board_bottom-125.0
+			var upward=touch_start.y-event.position.y
+			var fresh=Time.get_ticks_msec()-gesture_time<170
+			var flick=fresh and gesture_velocity.y < -420.0 and upward>32.0
+			var drop=upward>78.0 and event.position.y<board_bottom-133.0
+			var launch=touch_dragging and not event.canceled and can_touch_card() and selected==c and (flick or drop)
 			touch_index=-1
 			touch_card=-1
 			touch_dragging=false
 			get_viewport().set_input_as_handled()
 			if launch:
+				launch_card=c
+				launch_velocity=gesture_velocity if fresh else Vector2(0,-320)
 				human_play()
 			elif can_touch_card():
 				redraw(false,.18)
 	elif event is InputEventScreenDrag and event.index==touch_index and touch_card>=0 and swipe_on and can_touch_card():
 		var node=card_nodes[touch_card]
-		if not touch_dragging and event.position.distance_to(touch_start)>14.0:
+		if not touch_dragging and event.position.distance_to(touch_start)>8.0:
 			touch_dragging=true
 			if card_tweens.has(touch_card) and card_tweens[touch_card].is_valid(): card_tweens[touch_card].kill()
 		if touch_dragging:
+			gesture_velocity=gesture_velocity.lerp(event.velocity,.60)
+			gesture_time=Time.get_ticks_msec()
 			var target=event.position+touch_offset
 			node.position=Vector2(clampf(target.x,75.0,mobile_w-75.0),clampf(target.y,board_top+100.0,board_bottom-90.0))
-			node.rotation=clampf((event.position.x-touch_start.x)*.0008,-.16,.16)
+			node.rotation=clampf(gesture_velocity.x*.00020,-.20,.20)
+			node.scale=Vector2.ONE*.995
 			node.z_index=235
 			if effects_on: table_effects.drag_position=node.position
 		get_viewport().set_input_as_handled()
+
+
+func load_archive() -> void:
+	var f=FileAccess.open("user://noir_journal.json",FileAccess.READ)
+	if f:
+		var data=JSON.parse_string(f.get_as_text())
+		if data is Array: archive=data
+
+func archive_match(side: int) -> void:
+	archive.push_front({"date":Time.get_datetime_string_from_system(false,true),"started":match_started,"won":side==0,"scores":scores.duplicate(),"mode":"Duelo" if seats==2 else "Parejas","profile":cfg.name,"difficulty":["Aprendiz","Fácil","Normal","Difícil","Maestro"][level],"history":history.duplicate()})
+	if archive.size()>50: archive.resize(50)
+	var f=FileAccess.open("user://noir_journal.json",FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify(archive))

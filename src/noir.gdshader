@@ -11,5 +11,7 @@ void fragment() {
 	float edge = min(min(UV.x,1.0-UV.x),min(UV.y,1.0-UV.y));
 	float frame = smoothstep(0.015,0.020,edge)*(1.0-smoothstep(0.023,0.030,edge));
 	tone = mix(tone,metal*0.75,frame*0.65);
-	COLOR = vec4(tone,ink.a);
+	float sweep = 1.0-smoothstep(0.0,0.12,abs(UV.x+UV.y*0.38-fract(TIME*0.12)*1.8+0.2));
+	tone += metal * engraving * sweep * 0.12;
+	COLOR = vec4(clamp(tone,vec3(0.0),vec3(1.0)),ink.a);
 }

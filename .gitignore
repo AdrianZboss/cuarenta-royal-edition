@@ -1,0 +1,11 @@
+.godot/
+.engine/
+build/
+*.apk
+*.keystore
+*.jks
+*.log
+
+*.jks
+*.keystore
+password.dpapi

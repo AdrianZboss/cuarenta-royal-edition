@@ -2,7 +2,12 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.5.3"
+const VERSION = "0.5.4"
+var mobile_preview: Label
+var mobile_action_row: HBoxContainer
+var mobile_select: OptionButton
+var mobile_detail_btn: Button
+var mobile_hint_note=""
 var audio_voices: Array[AudioStreamPlayer]=[]
 var next_voice=0
 var ambience: AudioStreamPlayer
@@ -160,11 +165,11 @@ var reading_paused = false
 var names = ["TÚ","RIVAL","ALIADO","RIVAL II"]
 
 func _ready() -> void:
-	portrait = OS.has_feature("mobile")
+	portrait = OS.has_feature("mobile") or OS.get_cmdline_user_args().has("--layout-test")
 	if portrait:
 		get_window().content_scale_size = Vector2i(720,1280)
 		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
+		if OS.has_feature("mobile"): DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
 		measure_mobile()
 	else:
 		get_window().min_size = Vector2i(1024,600)
@@ -189,6 +194,7 @@ func _ready() -> void:
 	ui.add_child(tutor)
 	tutor.closed.connect(func(): tutor.hide())
 	tutor.cue.connect(play_sound)
+	tutor.hint_used.connect(func(): decision_hint=true)
 	tutor.visibility_changed.connect(func():
 		if is_instance_valid(coach_panel): coach_panel.visible=not tutor.visible)
 	tutor.prepare.connect(prepare_tutor_move)
@@ -197,6 +203,7 @@ func _ready() -> void:
 	if portrait:
 		get_window().size_changed.connect(request_mobile_resize)
 		refresh_mobile.call_deferred()
+	if OS.get_cmdline_user_args().has("--layout-test"): return
 	if intro_enabled:
 		intro_panel=Salon.new()
 		ui.add_child(intro_panel)
@@ -666,7 +673,7 @@ func measure_mobile() -> void:
 		safe_top = clampf(float(safe.position.y)/factor+8.0,12.0,96.0)
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
 	footer_top = mobile_h-safe_bottom-62.0
-	coach_top = footer_top-12.0-clampf(mobile_h*.205,260.0,322.0)
+	coach_top = footer_top-12.0-clampf(mobile_h*.205,264.0,322.0)
 	board_top = safe_top+176.0
 	board_bottom = coach_top-12.0
 
@@ -711,8 +718,12 @@ func make_portrait_ui() -> void:
 	header_col.add_child(header)
 	var brand = text_label("CUARENTA  ·  NOIR",22,GOLD)
 	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand.clip_text=true
 	header.add_child(brand)
 	clock_label=text_label("00.0 s",21,Color("b6bfc9"))
+	clock_label.clip_text=true
+	clock_label.custom_minimum_size.x=100
+	clock_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	header.add_child(clock_label)
 	var menu_btn=button("Menú",show_menu)
 	menu_btn.custom_minimum_size.y=40
@@ -755,7 +766,8 @@ func make_portrait_ui() -> void:
 	var ib = vbox(mobile_info,0)
 	status_text = text_label("",18,Color("b3b1b0"))
 	status_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	status_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_text.clip_text=true
+	status_text.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	ib.add_child(status_text)
 	log_text = RichTextLabel.new()
 	ui.add_child(log_text)
@@ -770,38 +782,62 @@ func make_portrait_ui() -> void:
 	ui.add_child(mobile_hand_label)
 	coach_panel = panel_at(ui,Vector4.ZERO,Vector4(12,coach_top,mobile_w-12,footer_top-10))
 	coach_panel.add_theme_stylebox_override("panel",style(Color("111218"),Color("3d3426"),14))
-	var cb = vbox(coach_panel,6)
+	coach_panel.clip_contents=true
+	var cb = vbox(coach_panel,8)
 	var line = HBoxContainer.new()
-	line.add_theme_constant_override("separation",8)
+	line.add_theme_constant_override("separation",6)
 	cb.add_child(line)
-	turn_text = text_label("",20,GOLD)
+	turn_text = text_label("",19,GOLD)
 	turn_text.clip_text = true
+	turn_text.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	turn_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(turn_text)
-	line.add_child(button("Pista",show_hint))
-	line.add_child(button("Tutor",show_coach_detail))
+	for title in ["Pista","Tutor","Detalle"]:
+		var callback=show_hint if title=="Pista" else show_coach_detail if title=="Tutor" else show_full_analysis
+		var b=button(title,callback)
+		b.add_theme_font_size_override("font_size",18)
+		b.custom_minimum_size=Vector2(82,42)
+		line.add_child(b)
 	read_button = button("Pausa",toggle_reading)
+	read_button.add_theme_font_size_override("font_size",16)
+	read_button.custom_minimum_size=Vector2(76,42)
 	line.add_child(read_button)
 	read_button.hide()
-	mobile_lesson_scroll = ScrollContainer.new()
-	mobile_lesson_scroll.custom_minimum_size.y = 50
-	mobile_lesson_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mobile_lesson_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cb.add_child(mobile_lesson_scroll)
-	coach_text = text_label("",20)
-	coach_text.add_theme_constant_override("line_spacing",5)
-	coach_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	coach_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mobile_lesson_scroll.add_child(coach_text)
+	# Full explanation is retained separately; only a bounded summary is drawn.
+	coach_text=text_label("",20)
+	coach_text.hide()
+	cb.add_child(coach_text)
+	mobile_preview=text_label("",20)
+	mobile_preview.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	mobile_preview.clip_text=true
+	mobile_preview.max_lines_visible=2
+	mobile_preview.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	mobile_preview.custom_minimum_size.y=56
+	mobile_preview.size_flags_vertical=Control.SIZE_FILL
+	cb.add_child(mobile_preview)
+	mobile_action_row=HBoxContainer.new()
+	mobile_action_row.add_theme_constant_override("separation",10)
+	cb.add_child(mobile_action_row)
 	mobile_capture_label=text_label("CAPTURA",15,Color("b8a17b"))
-	cb.add_child(mobile_capture_label)
-	mobile_capture_scroll = ScrollContainer.new()
-	mobile_capture_scroll.custom_minimum_size.y = 70
-	mobile_capture_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cb.add_child(mobile_capture_scroll)
-	options_box = HBoxContainer.new()
-	options_box.add_theme_constant_override("separation",8)
-	mobile_capture_scroll.add_child(options_box)
+	mobile_capture_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	mobile_action_row.add_child(mobile_capture_label)
+	mobile_select=OptionButton.new()
+	mobile_select.fit_to_longest_item=false
+	mobile_select.clip_text=true
+	mobile_select.add_theme_font_size_override("font_size",18)
+	mobile_select.custom_minimum_size.y=48
+	mobile_select.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	mobile_action_row.add_child(mobile_select)
+	mobile_select.item_selected.connect(func(i: int):
+		if i>=0 and i<choices.size():
+			choice_idx=i
+			redraw(false,.12))
+	options_box=HBoxContainer.new()
+	options_box.hide()
+	cb.add_child(options_box)
+	var gap=Control.new()
+	gap.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	cb.add_child(gap)
 	play_button = button("JUGAR CARTA",human_play)
 	play_button.custom_minimum_size.y = 58
 	play_button.add_theme_stylebox_override("normal",style(Color("b38a48"),Color("f0d59a"),12))
@@ -867,7 +903,7 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.5.3",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.5.4",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -1161,6 +1197,7 @@ func schedule_turn(delay: float = .35) -> void:
 	if turn == 0:
 		busy = false
 		decision_time=0.0
+		mobile_hint_note=""
 		decision_hint=false
 		decision_running=true
 		tutor_prompted=false
@@ -1354,6 +1391,7 @@ func select_card(c: int) -> void:
 	if not active or turn != 0 or busy or winner >= 0 or menu.visible: return
 	if not hands[0].has(c): return
 	if selected!=c: play_sound("select")
+	mobile_hint_note=""
 	selected = c
 	choices = Rules.options(c,table,last,is_enemy(0),scores[0],cfg)
 	choices.sort_custom(func(a,b): return a.points*20+a.take.size() > b.points*20+b.take.size())
@@ -1390,31 +1428,25 @@ func update_ui() -> void:
 	if options_signature!=signature:
 		var selection_changed = not options_signature.begins_with(str(selected)+":")
 		options_signature=signature
-		for n in options_box.get_children():
-			options_box.remove_child(n)
-			n.queue_free()
-		if selected >= 0 and not choices.is_empty():
-			for i in range(choices.size()):
-				var o = choices[i]
-				var label = ("● " if i==choice_idx else "○ ")+o.desc+"\n"+(Rules.names(o.take) if not o.take.is_empty() else "Sin captura")+"  +"+str(o.points)
-				if portrait:
-					var title = "DEJAR EN MESA" if o.take.is_empty() else "CAÍDA + LIMPIA" if o.fall and o.clean else "CAÍDA" if o.fall else "LIMPIA" if o.clean else "SUMA / SECUENCIA" if o.base.size()>1 else "IGUALDAD / SECUENCIA" if o.take.size()>1 else "IGUALDAD"
-					label = ("✓ " if i==choice_idx else "")+title+"\n"+("%d cartas · +%d pts" % [o.take.size()+1,o.points] if not o.take.is_empty() else "Sin captura · +0")
-				var btn = button(label,func(): choice_idx = i; redraw())
-				btn.add_theme_font_size_override("font_size",19 if portrait else 15)
-				btn.custom_minimum_size.y = 59 if portrait else 53
-				if portrait:
-					btn.custom_minimum_size.x = 260
-					if i==choice_idx:
-						btn.add_theme_stylebox_override("normal",style(Color("44371f"),GOLD))
-				options_box.add_child(btn)
-			if portrait and selection_changed: mobile_capture_scroll.scroll_horizontal=0
+		if portrait:
+			mobile_select.clear()
+			for o in choices:
+				mobile_select.add_item(compact_capture(o))
+			if not choices.is_empty(): mobile_select.select(clampi(choice_idx,0,choices.size()-1))
 		else:
-			options_box.add_child(text_label("Animación en curso" if busy else "Selecciona una carta",18 if portrait else 15))
+			for n in options_box.get_children():
+				options_box.remove_child(n)
+				n.queue_free()
+			if selected>=0 and not choices.is_empty():
+				for i in range(choices.size()):
+					var o=choices[i]
+					var desc=("● " if i==choice_idx else "○ ")+o.desc+"\n"+(Rules.names(o.take) if not o.take.is_empty() else "Sin captura")+"  +"+str(o.points)
+					var btn=button(desc,func(): choice_idx=i; redraw())
+					btn.add_theme_font_size_override("font_size",15)
+					options_box.add_child(btn)
+			else: options_box.add_child(text_label("Selecciona una carta",15))
 	if portrait:
-		var show_capture=selected>=0 and not busy and not choices.is_empty()
-		mobile_capture_label.visible=show_capture
-		mobile_capture_scroll.visible=show_capture
+		mobile_action_row.visible=selected>=0 and not busy and not choices.is_empty()
 	play_button.disabled = selected < 0 or busy or turn!=0 or winner>=0
 	var previous_lesson = coach_text.text
 	if winner >= 0: coach_text.text = "La partida ha terminado."
@@ -1427,39 +1459,44 @@ func update_ui() -> void:
 		var o = choices[choice_idx]
 		coach_text.text = Rules.card_name(selected)+"\n"+Lesson.explain(selected,o,scores[0],cfg)
 	else: coach_text.text = "¿Qué puedes hacer con tu mano? Piensa primero. Usa Tutor para una pregunta o Pista si necesitas ayuda." if coach_on else "Elige una carta para jugar."
-	if portrait and previous_lesson!=coach_text.text: mobile_lesson_scroll.scroll_vertical=0
+	if portrait: refresh_preview()
+
+func compact_capture(o: Dictionary) -> String:
+	if o.take.is_empty(): return "Dejar en mesa  ·  +0"
+	var name="Caída + limpia" if o.fall and o.clean else "Caída" if o.fall else "Limpia" if o.clean else "Secuencia" if o.take.size()>o.base.size() else "Suma" if o.base.size()>1 else "Igualdad"
+	return "%s  ·  +%d  ·  %d cartas" % [name,o.points,o.take.size()+1]
+
+func refresh_preview() -> void:
+	if not is_instance_valid(mobile_preview): return
+	if not mobile_hint_note.is_empty(): mobile_preview.text=mobile_hint_note
+	elif not stage_title.is_empty(): mobile_preview.text=stage_title+" · Consulta Detalle para leer más."
+	elif winner>=0: mobile_preview.text="Partida terminada."
+	elif selected>=0 and not choices.is_empty():
+		mobile_preview.text=Rules.card_name(selected)+"  ·  "+compact_capture(choices[choice_idx])
+	elif turn==0 and not busy: mobile_preview.text="¿Qué carta elegirías y por qué? Toca Tutor para razonar."
+	else: mobile_preview.text="Observa la última carta rival."
 
 func show_hint() -> void:
-	if not active or turn!=0 or busy or winner>=0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
+	if not can_touch_card(): return
 	decision_hint=true
-	var move = choose_ai(0,true)
-	select_card(move.card)
-	for i in range(choices.size()):
-		if choices[i].take == move.option.take:
-			choice_idx=i
-			break
-	redraw()
-	var reason = Lesson.explain(move.card,move.option,scores[0],cfg)
-	if move.option.take.is_empty():
-		var known = table.duplicate()
-		known.append_array(piles[0]); known.append_array(piles[1]); known.append_array(hands[0])
-		var n = 0
-		for k in known:
-			if Rules.rank(k)==Rules.rank(move.card): n += 1
-		reason = "Quedan %d cartas de ese valor fuera de las conocidas. %s" % [4-n,"No hay riesgo de caída directa." if n==4 else "Podrían estar en el mazo o en otras manos."]
-	coach_text.text = "PISTA · "+Rules.card_name(move.card)+"\n"+reason+"\nSolo sugerencia: puedes elegir otra jugada."
-	if portrait: mobile_lesson_scroll.scroll_vertical=0
+	show_coach_detail()
+	if tutor.visible: tutor.give_hint()
+
+func show_full_analysis() -> void:
+	if not is_instance_valid(tutor) or menu.visible: return
+	position_tutor()
+	tutor.open_explanation(coach_text.text)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F11: toggle_fullscreen(); return
-		if not active or menu.visible or rules_panel.visible or victory.visible: return
+		if not active or menu.visible or rules_panel.visible or victory.visible or (is_instance_valid(tutor) and tutor.visible): return
 		if event.keycode == KEY_SPACE: human_play(); return
 		if event.keycode >= KEY_1 and event.keycode <= KEY_5:
 			var i = event.keycode-KEY_1
 			if i < hands[0].size(): select_card(hands[0][i])
 	if not portrait and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		if not active or turn!=0 or busy or menu.visible or rules_panel.visible or winner>=0 or (is_instance_valid(settings_panel) and settings_panel.visible): return
+		if not can_touch_card(): return
 		var best = -1
 		var distance = 100000.0
 		for c in hands[0]:
@@ -1828,7 +1865,7 @@ func _process(delta: float) -> void:
 	if clock_refresh>=.10:
 		clock_refresh=0.0
 		if is_instance_valid(clock_label):
-			clock_label.text="%.1f s" % decision_time if decision_running else "— s"
+			clock_label.text="%.1f s" % minf(decision_time,9999.9) if decision_running else "— s"
 
 func record_decision(c: int,opt: Dictionary) -> void:
 	if not decision_running: return
@@ -1862,13 +1899,17 @@ func show_coach_detail() -> void:
 			tutor.open_explanation(coach_text.text)
 		return
 	tutor_prompted=true
-	var question=TutorQuestions.build(hands[0],table,last,is_enemy(0),scores[0],cfg)
+	var known=table.duplicate()
+	known.append_array(hands[0])
+	known.append_array(piles[0])
+	known.append_array(piles[1])
+	var question=TutorQuestions.build(hands[0],table,last,is_enemy(0),scores[0],cfg,known)
 	tutor.open_question(question,profile_id)
+	if selected>=0: tutor.choose_candidate(selected)
 
 func prepare_tutor_move(c: int, opt: Dictionary) -> void:
 	tutor.hide()
 	if not can_touch_card(): return
-	decision_hint=true
 	select_card(c)
 	for i in range(choices.size()):
 		if choices[i].take==opt.take and choices[i].points==opt.points:

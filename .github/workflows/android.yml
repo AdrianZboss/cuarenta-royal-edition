@@ -99,6 +99,7 @@ jobs:
           godot --headless --path . --script tests/test_training.gd
           godot --headless --path . --script tests/test_tutor.gd
           godot --headless --path . --script tests/test_tutor_layout.gd
+          godot --headless --path . --script tests/test_mobile_panel.gd -- --layout-test
           godot --headless --path . --export-release 'Android ARM64' "$PWD/build/Cuarenta_Monte_Carlo_Android.apk" 2>&1 | tee /tmp/export.log
           test -s build/Cuarenta_Monte_Carlo_Android.apk
           if grep -E 'ERROR:|Export failed' /tmp/export.log; then exit 1; fi
@@ -120,4 +121,4 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
           test -n "$VERSION"
-          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir 0.5.3: tutor con temporizador reservado, audio original de casino y ambiente ajustable. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt
+          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir 0.5.4: panel compacto, análisis separado, tutor de decisión y razonamiento antes de revelar respuestas. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt

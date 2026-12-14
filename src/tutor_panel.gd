@@ -1,6 +1,7 @@
 extends PanelContainer
 signal closed
 signal cue(id: String)
+signal hint_used
 signal prepare(card: int,option: Dictionary)
 const M=preload("res://src/metrics.gd")
 const GOLD=Color("e9c77d")
@@ -22,6 +23,11 @@ var running=false
 var answered=false
 var had_error=false
 var selected_answer: Dictionary={}
+var candidate: Dictionary={}
+var hints=0
+var phase="card"
+var hint_text: Label
+var hint_btn: Button
 func _ready() -> void:
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	clip_contents=true
@@ -57,6 +63,9 @@ func _ready() -> void:
 	close_btn.custom_minimum_size=Vector2(96,40)
 	close_btn.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	header_row.add_child(close_btn)
+	hint_btn=button("Pista",give_hint)
+	hint_btn.custom_minimum_size=Vector2(78,40)
+	header_row.add_child(hint_btn)
 	content_scroll=ScrollContainer.new()
 	content_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	content_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -98,50 +107,117 @@ func open_question(data: Dictionary,p: int) -> void:
 	answered=false
 	had_error=false
 	selected_answer={}
-	heading.text="TUTOR · TU DECISIÓN"
+	heading.text="TUTOR · ELIGE"
+	candidate={}
+	hints=0
+	phase="card"
+	hint_btn.show()
 	timer_label.text="0.0 s"
 	close_btn.text="Omitir"
 	bottom.hide()
 	clear_body()
 	body.add_child(label(q.question,21))
 	body.add_child(label(q.context,16,Color("b4b4b8")))
+	body.add_child(label("1 / 2  ·  Elige antes de ver la respuesta.",17,GOLD))
 	choices=GridContainer.new()
 	choices.columns=2 if q.answers.size()==3 and str(q.answers[0].label).length()>7 else 3
 	choices.add_theme_constant_override("h_separation",5)
 	choices.add_theme_constant_override("v_separation",5)
 	body.add_child(choices)
 	for a in q.answers:
-		var b=button(a.label,func(): respond(a))
+		var b=button(a.label,func(): select_candidate(a))
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		choices.add_child(b)
+	hint_text=label("",18,Color("c8c2b5"))
+	body.add_child(hint_text)
 	feedback=label("",19)
 	body.add_child(feedback)
 	content_scroll.scroll_vertical=0
 	show()
-func respond(a: Dictionary) -> void:
+func choose_candidate(c: int) -> void:
+	for a in q.get("answers",[]):
+		if a.get("card",-1)==c:
+			select_candidate(a)
+			return
+
+func select_candidate(a: Dictionary) -> void:
 	if answered: return
-	cue.emit("correct" if a.ok else "error")
-	M.record("tutor",{"topic":q.topic,"seconds":elapsed,"correct":a.ok,"hint":had_error,"profile":profile})
-	feedback.text=("¡Correcto! " if a.ok else "Todavía no. ")+a.why
-	feedback.add_theme_color_override("font_color",Color("e9d6a2") if a.ok else Color("e5b9a0"))
-	if not a.ok:
-		had_error=true
-		content_scroll.set_deferred("scroll_vertical",9999)
+	candidate=a
+	if not a.has("reasons"):
+		respond(a,"")
 		return
+	phase="reason"
+	heading.text="TUTOR · RAZONA"
+	clear_body()
+	body.add_child(label("2 / 2  ·  ¿Por qué jugarías "+str(a.label)+"?",21,GOLD))
+	body.add_child(label("Elige la razón que justifica tu decisión.",17,Color("b4b4b8")))
+	choices=GridContainer.new()
+	choices.columns=2
+	choices.add_theme_constant_override("h_separation",6)
+	choices.add_theme_constant_override("v_separation",6)
+	body.add_child(choices)
+	var reasons=["Igualdad","Suma","Secuencia","Caída","Limpia","Caída y limpia","Sin captura","Evita caída directa"]
+	for reason in reasons:
+		var b=button(reason,func(): respond(a,reason))
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		choices.add_child(b)
+	hint_text=label("",18,Color("c8c2b5"))
+	body.add_child(hint_text)
+	feedback=label("",19)
+	body.add_child(feedback)
+	content_scroll.scroll_vertical=0
+	bottom.hide()
+
+func give_hint() -> void:
+	if not running or answered or not is_instance_valid(hint_text): return
+	hints+=1
+	hint_used.emit()
+	if phase=="card":
+		hint_text.text="Compara los valores de tu mano con la última carta rival. Luego busca sumas y secuencias." if hints==1 else "Si ninguna carta captura, cuenta cuántas iguales ya conoces antes de decidir cuál dejar."
+	else:
+		hint_text.text="Igualdad es mismo valor; suma es reunir valores numéricos. Caída iguala la última rival y limpia vacía la mesa."
+	content_scroll.set_deferred("scroll_vertical",9999)
+
+func respond(a: Dictionary,reason: String) -> void:
+	if answered: return
+	var reasoning_ok=reason in a.get("reasons",[reason])
+	var good=bool(a.get("ok",false)) and reasoning_ok
+	cue.emit("correct" if good else "error")
+	M.record("tutor",{"topic":q.topic,"seconds":elapsed,"correct":good,"hint":hints>0 or had_error,"profile":profile,"reason":reason,"reason_correct":reasoning_ok,"card":a.get("label",""),"best_immediate":a.ok})
+	had_error=not good
 	answered=true
 	running=false
 	selected_answer=a
-	heading.text="TUTOR · CORRECTO"
-	for b in choices.get_children(): b.disabled=true
-	ready_btn.text="PREPARAR CARTA" if a.has("card") else "CONTINUAR"
+	heading.text="TUTOR · ANÁLISIS"
+	phase="result"
+	clear_body()
+	body.add_child(label("Bien razonado" if good else "Revisemos tu decisión",23,GOLD))
+	var intro="Tu razón encaja con la captura." if reasoning_ok else "La razón no corresponde a esta jugada. Motivos válidos: "+", ".join(PackedStringArray(a.get("reasons",[])))+"."
+	body.add_child(label(intro,19))
+	body.add_child(label(str(a.get("why","")),20))
+	if not bool(a.get("ok",false)) and not q.get("best",{}).is_empty():
+		var best=q.best
+		body.add_child(label("Alternativa inmediata: "+str(q.answers.filter(func(v): return v.get("card",-1)==best.card)[0].label)+" · +"+str(best.option.points)+" pts",19,GOLD))
+	body.add_child(button("Probar otra carta",retry_choice))
+	hint_btn.hide()
+	ready_btn.text="PREPARAR MI CARTA" if a.has("card") else "CONTINUAR"
 	bottom.show()
-	var sc=body.get_parent()
-	sc.set_deferred("scroll_vertical",9999)
+	content_scroll.scroll_vertical=0
+
+func retry_choice() -> void:
+	var was_help=hints
+	var before=elapsed
+	open_question(q,profile)
+	hints=was_help
+	elapsed=before
+	had_error=true
+
 func open_explanation(message: String) -> void:
 	q={}
 	running=false
 	selected_answer={}
 	heading.text="TUTOR · ANÁLISIS"
+	hint_btn.hide()
 	timer_label.text="—"
 	close_btn.text="Cerrar"
 	clear_body()

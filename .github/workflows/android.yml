@@ -105,11 +105,13 @@ jobs:
           sha256sum Cuarenta_Monte_Carlo_Android.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Cuarenta-Android-0.3.1
+          name: Cuarenta-Android
           path: build/
           if-no-files-found: error
       - name: Publicar APK en Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.3.1-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title 'Cuarenta Monte Carlo 0.3.1 Android' --latest --notes 'APK ARM64 con firma persistente. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt
+          VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
+          test -n "$VERSION"
+          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir: interfaz vertical, naipes negros metalizados, comentarios de mesa y aviso de nuevas versiones. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt

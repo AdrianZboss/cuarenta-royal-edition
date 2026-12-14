@@ -15,6 +15,8 @@ static func names(cards: Array) -> String:
 		a.append(card_name(c))
 	return " + ".join(a)
 static func profile(index: int) -> Dictionary:
+	if index == 3:
+		return {"ronda":2,"combo":4,"carton38":true,"bonus":false,"name":"Quito 2026 · tradicional"}
 	if index == 1:
 		return {"ronda":4,"combo":4,"carton38":true,"bonus":true,"name":"Clásico · Pagat"}
 	if index == 2:

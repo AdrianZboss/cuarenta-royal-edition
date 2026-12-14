@@ -2,7 +2,15 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.4.3"
+const VERSION = "0.5.0"
+const Metrics=preload("res://src/metrics.gd")
+var decision_time=0.0
+var decision_running=false
+var decision_hint=false
+var match_decisions: Array=[]
+var clock_label: Label
+var clock_refresh=0.0
+var coach_detail: AcceptDialog
 const Salon = preload("res://src/salon.gd")
 var intro_panel: Control
 var history_panel: Control
@@ -340,10 +348,10 @@ func layout_table(cards: Array, duration: float, incoming: int = -1) -> void:
 	if portrait:
 		var cols = 4
 		var lines = maxi(1,int(ceil(cards.size()/float(cols))))
-		var upper = board_top+190.0
-		var lower = board_bottom-248.0
+		var upper = board_top+164.0
+		var lower = board_bottom-227.0
 		var avail = maxf(85.0,lower-upper)
-		var width = mobile_w-230.0
+		var width = mobile_w-(230.0 if seats==4 else 170.0)
 		var sc = minf(.90,minf(width/(cols*145.0),avail/(lines*197.0)))
 		if cards.size()<4: sc=minf(.94,minf(width/(maxi(1,cards.size())*145.0),avail/197.0))
 		var dx = 145.0*sc
@@ -613,10 +621,10 @@ func measure_mobile() -> void:
 	if safe.size.x>0 and safe.size.y>0 and absf(float(screen.y)-physical.y)<100.0:
 		safe_top = clampf(float(safe.position.y)/factor+8.0,12.0,96.0)
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
-	footer_top = mobile_h-safe_bottom-70.0
-	coach_top = footer_top-14.0-clampf(mobile_h*.285,366.0,445.0)
-	board_top = safe_top+213.0
-	board_bottom = coach_top-14.0
+	footer_top = mobile_h-safe_bottom-62.0
+	coach_top = footer_top-12.0-clampf(mobile_h*.205,260.0,322.0)
+	board_top = safe_top+176.0
+	board_bottom = coach_top-12.0
 
 func set_mobile_rect(control: Control, rect: Rect2) -> void:
 	control.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -639,27 +647,31 @@ func refresh_mobile() -> void:
 	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
 	table_ambient.position=mobile_felt.position+Vector2(3,3)
 	table_ambient.size=mobile_felt.size-Vector2(6,6)
-	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,148))
-	set_mobile_rect(mobile_info,Rect2(12,safe_top+158,mobile_w-24,45))
-	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-14))
-	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,70))
-	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-245,mobile_w,27))
+	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,120))
+	set_mobile_rect(mobile_info,Rect2(18,safe_top+128,mobile_w-36,40))
+	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-12))
+	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,62))
+	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-225,mobile_w,27))
 	set_mobile_rect(mobile_board_label,Rect2(0,board_top+10,mobile_w,23))
 	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))
 	if active: redraw(false,.16)
 
 func make_portrait_ui() -> void:
 	ui.theme.default_font_size = 23
-	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+148))
+	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+120))
+	mobile_header.add_theme_stylebox_override("panel",style(Color("101116"),Color("332c22"),14))
 	var header_col = vbox(mobile_header,5)
 	var header = HBoxContainer.new()
 	header.add_theme_constant_override("separation",8)
 	header_col.add_child(header)
-	var brand = text_label("CUARENTA",27,GOLD)
+	var brand = text_label("CUARENTA  ·  NOIR",22,GOLD)
 	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(brand)
-	header.add_child(button("Reglas",func(): rules_panel.visible = not rules_panel.visible))
-	header.add_child(button("Menú",show_menu))
+	clock_label=text_label("00.0 s",21,Color("b6bfc9"))
+	header.add_child(clock_label)
+	var menu_btn=button("Menú",show_menu)
+	menu_btn.custom_minimum_size.y=40
+	header.add_child(menu_btn)
 	score_text = text_label("",18)
 	score_text.hide()
 	header_col.add_child(score_text)
@@ -675,7 +687,7 @@ func make_portrait_ui() -> void:
 		tag.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		top_line.add_child(tag)
 		score_tags.append(tag)
-		var number=text_label("00 / 40",38,GOLD if side==0 else Color("e2e6ef"))
+		var number=text_label("00 / 40",31,GOLD if side==0 else Color("e2e6ef"))
 		top_line.add_child(number)
 		score_labels.append(number)
 		var bar=ProgressBar.new()
@@ -692,9 +704,12 @@ func make_portrait_ui() -> void:
 		bar.add_theme_stylebox_override("fill",fill)
 		group.add_child(bar)
 		score_bars.append(bar)
-	mobile_info = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top+156,mobile_w-12,safe_top+216))
+	mobile_info = panel_at(ui,Vector4.ZERO,Vector4(18,safe_top+128,mobile_w-18,safe_top+168))
+	var transparent=StyleBoxEmpty.new()
+	mobile_info.add_theme_stylebox_override("panel",transparent)
 	var ib = vbox(mobile_info,0)
-	status_text = text_label("",19,GOLD)
+	status_text = text_label("",18,Color("b3b1b0"))
+	status_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	status_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ib.add_child(status_text)
 	log_text = RichTextLabel.new()
@@ -709,7 +724,8 @@ func make_portrait_ui() -> void:
 	mobile_hand_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(mobile_hand_label)
 	coach_panel = panel_at(ui,Vector4.ZERO,Vector4(12,coach_top,mobile_w-12,footer_top-10))
-	var cb = vbox(coach_panel,10)
+	coach_panel.add_theme_stylebox_override("panel",style(Color("111218"),Color("3d3426"),14))
+	var cb = vbox(coach_panel,6)
 	var line = HBoxContainer.new()
 	line.add_theme_constant_override("separation",8)
 	cb.add_child(line)
@@ -718,30 +734,31 @@ func make_portrait_ui() -> void:
 	turn_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(turn_text)
 	line.add_child(button("Pista",show_hint))
+	line.add_child(button("Ver",show_coach_detail))
 	read_button = button("Pausa",toggle_reading)
 	line.add_child(read_button)
 	read_button.hide()
 	mobile_lesson_scroll = ScrollContainer.new()
-	mobile_lesson_scroll.custom_minimum_size.y = 104
+	mobile_lesson_scroll.custom_minimum_size.y = 50
 	mobile_lesson_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mobile_lesson_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cb.add_child(mobile_lesson_scroll)
-	coach_text = text_label("",21)
+	coach_text = text_label("",20)
 	coach_text.add_theme_constant_override("line_spacing",5)
 	coach_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	coach_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mobile_lesson_scroll.add_child(coach_text)
-	mobile_capture_label=text_label("CAPTURA  /  ELIGE UNA OPCIÓN",15,Color("b8a17b"))
+	mobile_capture_label=text_label("CAPTURA",15,Color("b8a17b"))
 	cb.add_child(mobile_capture_label)
 	mobile_capture_scroll = ScrollContainer.new()
-	mobile_capture_scroll.custom_minimum_size.y = 76
+	mobile_capture_scroll.custom_minimum_size.y = 70
 	mobile_capture_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cb.add_child(mobile_capture_scroll)
 	options_box = HBoxContainer.new()
 	options_box.add_theme_constant_override("separation",8)
 	mobile_capture_scroll.add_child(options_box)
 	play_button = button("JUGAR CARTA",human_play)
-	play_button.custom_minimum_size.y = 62
+	play_button.custom_minimum_size.y = 58
 	play_button.add_theme_stylebox_override("normal",style(Color("b38a48"),Color("f0d59a"),12))
 	play_button.add_theme_color_override("font_color",Color("110e0a"))
 	play_button.add_theme_color_override("font_hover_color",Color("110e0a"))
@@ -750,14 +767,15 @@ func make_portrait_ui() -> void:
 	var br = HBoxContainer.new()
 	br.add_theme_constant_override("separation",8)
 	mobile_footer.add_child(br)
-	var word = text_label("NOIR "+VERSION,17,GOLD)
+	mobile_footer.add_theme_stylebox_override("panel",style(Color("101116"),Color("332c22"),12))
+	var word = text_label("NOIR "+VERSION,16,GOLD)
 	word.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	br.add_child(word)
 	sound_button=button("Sonido",toggle_sound)
 	sound_button.add_theme_font_size_override("font_size",20)
 	br.add_child(sound_button)
-	br.add_child(button("Ajustes",func(): settings_panel.visible = not settings_panel.visible))
 	br.add_child(button("Historial",show_history))
+	br.add_child(button("Reglas",func(): rules_panel.visible=not rules_panel.visible))
 	fx = text_label("",28,GOLD)
 	fx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -803,10 +821,16 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.4.3",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.5.0",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
+	var learn=button("ACADEMIA  ·  ENTRENAR",open_academy)
+	learn.custom_minimum_size.y=70
+	learn.add_theme_stylebox_override("normal",style(Color("b38a48"),GOLD,12))
+	learn.add_theme_color_override("font_color",Color("120e08"))
+	box.add_child(learn)
+	box.add_child(text_label("PARTIDA LIBRE",18,GOLD))
 	box.add_child(HSeparator.new())
 	box.add_child(text_label("Modalidad",18,GOLD))
 	menu_mode = OptionButton.new()
@@ -827,7 +851,6 @@ func make_menu() -> void:
 	menu_visible = CheckButton.new()
 	menu_visible.text = "Ver cartas del rival (práctica)" if portrait else "Mostrar cartas de los rivales (entrenamiento)"
 	box.add_child(menu_visible)
-	box.add_child(button("ACADEMIA · APRENDE DESDE CERO",open_academy))
 	box.add_child(button("COMENZAR PARTIDA",start_match))
 	resume_button = button("Continuar partida guardada",resume_match)
 	box.add_child(resume_button)
@@ -857,6 +880,7 @@ func toggle_fullscreen() -> void:
 	get_window().mode = Window.MODE_WINDOWED if mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 func show_menu() -> void:
+	decision_running=false
 	touch_card=-1
 	touch_index=-1
 	generation += 1
@@ -892,6 +916,8 @@ func start_match() -> void:
 	active = true
 	busy = false
 	history = []
+	match_decisions=[]
+	decision_running=false
 	match_started=Time.get_datetime_string_from_system(false,true)
 	menu.hide()
 	victory.hide()
@@ -1030,6 +1056,11 @@ func finish(side: int) -> void:
 	add_log("¡CUARENTA! Victoria de %s" % ("tu equipo" if side == 0 else "los rivales"))
 	archive_match(side)
 	victory_text.text = ("¡CUARENTA!\nVICTORIA REAL" if side == 0 else "FIN DE LA PARTIDA\nGANA EL RIVAL") + "\n%d  :  %d\nVictorias: %d / %d" % [scores[0],scores[1],stats.wins,stats.played]
+	if not match_decisions.is_empty():
+		var total=0.0
+		for d in match_decisions: total+=float(d.get("seconds",0.0))
+		victory_text.text+="\n%.1f s por jugada · %d decisiones" % [total/match_decisions.size(),match_decisions.size()]
+	decision_running=false
 	victory.show()
 	play_sound("win")
 	update_ui()
@@ -1064,6 +1095,9 @@ func schedule_turn(delay: float = .35) -> void:
 	clear_stage()
 	if turn == 0:
 		busy = false
+		decision_time=0.0
+		decision_hint=false
+		decision_running=true
 		update_ui()
 		save_match()
 		return
@@ -1259,6 +1293,7 @@ func select_card(c: int) -> void:
 
 func human_play() -> void:
 	if selected < 0 or choices.is_empty() or busy or turn != 0 or winner >= 0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
+	record_decision(selected,choices[choice_idx])
 	await execute_move(0,selected,choices[choice_idx])
 
 func update_ui() -> void:
@@ -1277,7 +1312,7 @@ func update_ui() -> void:
 	if not active: return
 	status_text.text = "%s\nVuelta %d · Reparto %d\nReparte: %s\nMazo: %d\nCartón: %d / %d\nMesa: %d cartas" % [cfg.name,hand_number,deal_number,names[dealer],deck.size(),piles[0].size(),piles[1].size(),table.size()]
 	if portrait:
-		status_text.text = "Vuelta %d · Reparto %d · Mazo %d · Cartón %d/%d" % [hand_number,deal_number,deck.size(),piles[0].size(),piles[1].size()]
+		status_text.text = "Reparto %d   ·   Mazo %d   ·   Cartón %d / %d" % [deal_number,deck.size(),piles[0].size(),piles[1].size()]
 	log_text.text = "\n\n".join(PackedStringArray(history))
 	var turn_caption = "PARTIDA TERMINADA" if winner>=0 else (stage_actor+" · " if not stage_actor.is_empty() else "")+stage_title if not stage_title.is_empty() else "TU TURNO · elige carta" if turn==0 and not busy else "Juega %s…" % names[turn]
 	turn_text.text = turn_caption if portrait else turn_caption+"   |   "+("Sonido" if sound_on else "Silencio")
@@ -1306,6 +1341,10 @@ func update_ui() -> void:
 			if portrait and selection_changed: mobile_capture_scroll.scroll_horizontal=0
 		else:
 			options_box.add_child(text_label("Animación en curso" if busy else "Selecciona una carta",18 if portrait else 15))
+	if portrait:
+		var show_capture=selected>=0 and not busy and not choices.is_empty()
+		mobile_capture_label.visible=show_capture
+		mobile_capture_scroll.visible=show_capture
 	play_button.disabled = selected < 0 or busy or turn!=0 or winner>=0
 	var previous_lesson = coach_text.text
 	if winner >= 0: coach_text.text = "La partida ha terminado."
@@ -1322,6 +1361,7 @@ func update_ui() -> void:
 
 func show_hint() -> void:
 	if not active or turn!=0 or busy or winner>=0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
+	decision_hint=true
 	var move = choose_ai(0,true)
 	select_card(move.card)
 	for i in range(choices.size()):
@@ -1367,7 +1407,7 @@ func save_match() -> void:
 	if not active or winner>=0 or busy or turn!=0: return
 	var f = FileAccess.open(SAVE,FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"deck":deck,"hands":hands,"table":table,"piles":piles,"scores":scores,"dealer":dealer,"turn":turn,"last":last,"last_player":last_player,"rounds":rounds,"pending_bonus":pending_bonus,"deal_number":deal_number,"hand_number":hand_number,"history":history,"match_started":match_started,"seats":seats,"profile":profile_id,"level":level,"open_hands":open_hands}))
+		f.store_string(JSON.stringify({"deck":deck,"hands":hands,"table":table,"piles":piles,"scores":scores,"dealer":dealer,"turn":turn,"last":last,"last_player":last_player,"rounds":rounds,"pending_bonus":pending_bonus,"deal_number":deal_number,"hand_number":hand_number,"history":history,"match_started":match_started,"decisions":match_decisions,"seats":seats,"profile":profile_id,"level":level,"open_hands":open_hands}))
 
 func int_array(data: Array) -> Array:
 	var out = []
@@ -1391,6 +1431,8 @@ func resume_match() -> void:
 	rounds=int_array(d.rounds); pending_bonus=int_array(d.pending_bonus)
 	deal_number=int(d.deal_number); hand_number=int(d.hand_number); history=d.history
 	match_started=str(d.get("match_started",Time.get_datetime_string_from_system(false,true)))
+	match_decisions=d.get("decisions",[])
+	decision_running=false
 	seats=int(d.seats); profile_id=int(d.profile); cfg=Rules.profile(profile_id); level=int(d.level); open_hands=bool(d.open_hands)
 	menu_mode.select(0 if seats==2 else 1); menu_difficulty.select(level); menu_profile.select(profile_id); menu_visible.button_pressed=open_hands
 	selected=-1; choices=[]; winner=-1; active=true; busy=false
@@ -1665,7 +1707,39 @@ func load_archive() -> void:
 		if data is Array: archive=data
 
 func archive_match(side: int) -> void:
-	archive.push_front({"date":Time.get_datetime_string_from_system(false,true),"started":match_started,"won":side==0,"scores":scores.duplicate(),"mode":"Duelo" if seats==2 else "Parejas","profile":cfg.name,"difficulty":["Aprendiz","Fácil","Normal","Difícil","Maestro"][level],"history":history.duplicate()})
+	archive.push_front({"date":Time.get_datetime_string_from_system(false,true),"started":match_started,"won":side==0,"scores":scores.duplicate(),"mode":"Duelo" if seats==2 else "Parejas","profile":cfg.name,"difficulty":["Aprendiz","Fácil","Normal","Difícil","Maestro"][level],"history":history.duplicate(),"decisions":match_decisions.duplicate()})
 	if archive.size()>50: archive.resize(50)
 	var f=FileAccess.open("user://noir_journal.json",FileAccess.WRITE)
 	if f: f.store_string(JSON.stringify(archive))
+
+
+func _process(delta: float) -> void:
+	if decision_running and is_instance_valid(menu) and can_touch_card() and (not is_instance_valid(coach_detail) or not coach_detail.visible):
+		decision_time+=minf(delta,.10)
+	clock_refresh+=delta
+	if clock_refresh>=.10:
+		clock_refresh=0.0
+		if is_instance_valid(clock_label):
+			clock_label.text="%.1f s" % decision_time if decision_running else "— s"
+
+func record_decision(c: int,opt: Dictionary) -> void:
+	if not decision_running: return
+	decision_running=false
+	var best=0
+	for k in hands[0]:
+		for o in Rules.options(k,table,last,is_enemy(0),scores[0],cfg):
+			best=maxi(best,int(o.points)*12+o.take.size())
+	var chosen=int(opt.points)*12+opt.take.size()
+	var data={"seconds":decision_time,"correct":chosen==best,"hint":decision_hint,"topic":"Partida","points":opt.points,"choice":Rules.card_name(c),"desc":opt.desc,"profile":profile_id}
+	match_decisions.append(data)
+	Metrics.record("game",data)
+	add_log("Tu decisión · %.1f s · %s%s" % [decision_time,Rules.card_name(c)," · con pista" if decision_hint else ""])
+
+func show_coach_detail() -> void:
+	if is_instance_valid(coach_detail): coach_detail.queue_free()
+	coach_detail=AcceptDialog.new()
+	coach_detail.title="Análisis de la jugada"
+	coach_detail.dialog_text=coach_text.text
+	coach_detail.dialog_autowrap=true
+	add_child(coach_detail)
+	coach_detail.popup_centered(Vector2i(580,370))

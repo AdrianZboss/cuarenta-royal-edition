@@ -672,9 +672,13 @@ func measure_mobile() -> void:
 	if safe.size.x>0 and safe.size.y>0 and absf(float(screen.y)-physical.y)<100.0:
 		safe_top = clampf(float(safe.position.y)/factor+8.0,12.0,96.0)
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
-	footer_top = mobile_h-safe_bottom-62.0
-	coach_top = footer_top-12.0-clampf(mobile_h*.205,264.0,322.0)
-	board_top = safe_top+176.0
+	layout_mobile_zones()
+
+func layout_mobile_zones() -> void:
+	# Reserve enough for the largest visible state, not the text currently shown.
+	footer_top = mobile_h-safe_bottom-76.0
+	coach_top = footer_top-12.0-clampf(mobile_h*.224,352.0,390.0)
+	board_top = safe_top+188.0
 	board_bottom = coach_top-12.0
 
 func set_mobile_rect(control: Control, rect: Rect2) -> void:
@@ -693,20 +697,34 @@ func refresh_mobile() -> void:
 		return
 	mobile_resize_pending=false
 	measure_mobile()
+	apply_mobile_rects()
+	if active: redraw(false,.16)
+
+func apply_mobile_rects() -> void:
 	mobile_base.size=Vector2(mobile_w,mobile_h)
 	mobile_felt.position=Vector2(12,board_top)
 	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
 	table_ambient.position=mobile_felt.position+Vector2(3,3)
 	table_ambient.size=mobile_felt.size-Vector2(6,6)
-	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,120))
-	set_mobile_rect(mobile_info,Rect2(18,safe_top+128,mobile_w-36,40))
+	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,132))
+	set_mobile_rect(mobile_info,Rect2(18,safe_top+140,mobile_w-36,40))
 	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-12))
-	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,62))
-	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-239,mobile_w,27))
+	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,76))
+	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-252,mobile_w,25))
 	set_mobile_rect(mobile_board_label,Rect2(0,board_top+5,mobile_w,21))
 	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))
 	position_tutor()
-	if active: redraw(false,.16)
+
+func compact_mobile_button(b: BaseButton) -> void:
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var inherited=b.get_theme_stylebox(state)
+		if inherited is StyleBoxFlat:
+			var st=inherited.duplicate() as StyleBoxFlat
+			st.content_margin_top=4
+			st.content_margin_bottom=4
+			st.content_margin_left=10
+			st.content_margin_right=10
+			b.add_theme_stylebox_override(state,st)
 
 func make_portrait_ui() -> void:
 	ui.theme.default_font_size = 23
@@ -727,6 +745,8 @@ func make_portrait_ui() -> void:
 	header.add_child(clock_label)
 	var menu_btn=button("Menú",show_menu)
 	menu_btn.custom_minimum_size.y=40
+	menu_btn.add_theme_font_size_override("font_size",20)
+	compact_mobile_button(menu_btn)
 	header.add_child(menu_btn)
 	score_text = text_label("",18)
 	score_text.hide()
@@ -783,7 +803,7 @@ func make_portrait_ui() -> void:
 	coach_panel = panel_at(ui,Vector4.ZERO,Vector4(12,coach_top,mobile_w-12,footer_top-10))
 	coach_panel.add_theme_stylebox_override("panel",style(Color("111218"),Color("3d3426"),14))
 	coach_panel.clip_contents=true
-	var cb = vbox(coach_panel,8)
+	var cb = vbox(coach_panel,6)
 	var line = HBoxContainer.new()
 	line.add_theme_constant_override("separation",6)
 	cb.add_child(line)
@@ -797,10 +817,12 @@ func make_portrait_ui() -> void:
 		var b=button(title,callback)
 		b.add_theme_font_size_override("font_size",18)
 		b.custom_minimum_size=Vector2(82,42)
+		compact_mobile_button(b)
 		line.add_child(b)
 	read_button = button("Pausa",toggle_reading)
 	read_button.add_theme_font_size_override("font_size",16)
 	read_button.custom_minimum_size=Vector2(76,42)
+	compact_mobile_button(read_button)
 	line.add_child(read_button)
 	read_button.hide()
 	# Full explanation is retained separately; only a bounded summary is drawn.
@@ -826,6 +848,7 @@ func make_portrait_ui() -> void:
 	mobile_select.clip_text=true
 	mobile_select.add_theme_font_size_override("font_size",18)
 	mobile_select.custom_minimum_size.y=48
+	compact_mobile_button(mobile_select)
 	mobile_select.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	mobile_action_row.add_child(mobile_select)
 	mobile_select.item_selected.connect(func(i: int):
@@ -840,7 +863,12 @@ func make_portrait_ui() -> void:
 	cb.add_child(gap)
 	play_button = button("JUGAR CARTA",human_play)
 	play_button.custom_minimum_size.y = 58
-	play_button.add_theme_stylebox_override("normal",style(Color("b38a48"),Color("f0d59a"),12))
+	play_button.add_theme_font_size_override("font_size",21)
+	compact_mobile_button(play_button)
+	var primary_style=style(Color("b38a48"),Color("f0d59a"),12)
+	primary_style.content_margin_top=4
+	primary_style.content_margin_bottom=4
+	play_button.add_theme_stylebox_override("normal",primary_style)
 	play_button.add_theme_color_override("font_color",Color("110e0a"))
 	play_button.add_theme_color_override("font_hover_color",Color("110e0a"))
 	cb.add_child(play_button)
@@ -857,6 +885,10 @@ func make_portrait_ui() -> void:
 	br.add_child(sound_button)
 	br.add_child(button("Historial",show_history))
 	br.add_child(button("Reglas",func(): rules_panel.visible=not rules_panel.visible))
+	for child in br.get_children():
+		if child is Button:
+			child.add_theme_font_size_override("font_size",19)
+			compact_mobile_button(child)
 	fx = text_label("",28,GOLD)
 	fx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE

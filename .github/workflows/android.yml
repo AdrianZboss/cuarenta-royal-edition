@@ -114,4 +114,4 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
           test -n "$VERSION"
-          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir: interfaz vertical, naipes negros metalizados, comentarios de mesa y aviso de nuevas versiones. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt
+          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir 0.4.1: diseño adaptativo AMOLED, área segura, mesa y mano separadas, controles de captura y volumen. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt

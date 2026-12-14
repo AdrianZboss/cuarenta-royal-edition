@@ -2,9 +2,31 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.4.0"
+const VERSION = "0.4.1"
 const NOIR = preload("res://src/noir.gdshader")
 var portrait = false
+var mobile_w = 720.0
+var mobile_h = 1280.0
+var safe_top = 12.0
+var safe_bottom = 12.0
+var board_top = 180.0
+var board_bottom = 840.0
+var coach_top = 850.0
+var footer_top = 1200.0
+var mobile_base: ColorRect
+var mobile_felt: Panel
+var mobile_header: PanelContainer
+var mobile_info: PanelContainer
+var mobile_footer: PanelContainer
+var mobile_hand_label: Label
+var mobile_board_label: Label
+var mobile_lesson_scroll: ScrollContainer
+var mobile_capture_scroll: ScrollContainer
+var sound_button: Button
+var sound_check: CheckButton
+var volume_level = 0.80
+var options_signature = ""
+var mobile_resize_pending = false
 var sayings = 1
 var vibration = true
 var settings_panel: PanelContainer
@@ -92,7 +114,9 @@ func _ready() -> void:
 	portrait = OS.has_feature("mobile")
 	if portrait:
 		get_window().content_scale_size = Vector2i(720,1280)
+		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
+		measure_mobile()
 	else:
 		get_window().min_size = Vector2i(1024,600)
 	load_preferences()
@@ -101,23 +125,28 @@ func _ready() -> void:
 	make_ui()
 	load_stats()
 	show_menu()
+	if portrait:
+		get_window().size_changed.connect(request_mobile_resize)
+		refresh_mobile.call_deferred()
 	check_update.call_deferred()
 
 func make_world() -> void:
-	var dimensions = Vector2(720,1280) if portrait else Vector2(1600,900)
+	var dimensions = Vector2(mobile_w,mobile_h) if portrait else Vector2(1600,900)
 	var base = ColorRect.new()
-	base.color = Color("101116")
+	base.color = Color("08090d") if portrait else Color("101116")
 	base.size = dimensions
 	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(base)
+	if portrait: mobile_base = base
 	var table_panel = Panel.new()
-	table_panel.position = Vector2(18,160) if portrait else Vector2(280,112)
-	table_panel.size = Vector2(684,780) if portrait else Vector2(1040,700)
+	table_panel.position = Vector2(12,board_top) if portrait else Vector2(280,112)
+	table_panel.size = Vector2(mobile_w-24,board_bottom-board_top) if portrait else Vector2(1040,700)
 	var felt = style(Color("15181c"),Color("927544"),48)
 	felt.set_border_width_all(2)
 	table_panel.add_theme_stylebox_override("panel",felt)
 	table_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(table_panel)
+	if portrait: mobile_felt = table_panel
 	card_root = Node2D.new()
 	card_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(card_root)
@@ -125,18 +154,18 @@ func make_world() -> void:
 		card_textures[c] = load(Rules.card_file(c))
 	card_textures[-1] = preload("res://assets/cards/back.png")
 	audio = AudioStreamPlayer.new()
-	audio.volume_db = -5.0
+	audio.volume_db = linear_to_db(maxf(volume_level,0.001))
 	audio.max_polyphony = 4
 	for id in ["deal","play","capture","fall","clean","combo","win"]:
 		sound_cache[id] = load("res://assets/audio/"+id+".wav")
 	add_child(audio)
 
 func deck_position() -> Vector2:
-	return Vector2(65,405) if portrait else (Vector2(315,430) if seats==2 else Vector2(365,270))
+	return Vector2(74,board_top+190) if portrait else (Vector2(315,430) if seats==2 else Vector2(365,270))
 
 func pile_position(side: int) -> Vector2:
 	if portrait:
-		return Vector2(650,735 if side==0 else 375)
+		return Vector2(mobile_w-74,board_bottom-268 if side==0 else board_top+190)
 	return Vector2(1248,680 if side==0 else 182) if seats==2 else Vector2(1190,735 if side==0 else 182)
 
 func card_sprite(tex: Texture2D, tag: String, parent: Node2D) -> Sprite2D:
@@ -198,7 +227,7 @@ func redraw(dealing: bool = false, duration: float = 0.30) -> void:
 			var c = hand[i]
 			var target = hand_target(p,i,hand.size())
 			var pos: Vector2 = target.pos
-			if p == 0 and c == selected: pos.y -= 26
+			if p == 0 and c == selected: pos.y -= (22 if portrait else 26)
 			place(c,pos,target.angle,p == 0 or open_hands,target.scale,i*.055 if dealing else 0.0,130+i,duration)
 	for side in range(2):
 		for i in range(piles[side].size()):
@@ -209,11 +238,14 @@ func redraw(dealing: bool = false, duration: float = 0.30) -> void:
 func hand_target(p: int, i: int, count: int) -> Dictionary:
 	var offset = i-(count-1)/2.0
 	if portrait:
+		var middle = mobile_w/2.0
 		if p==0:
-			return {"pos":Vector2(360+offset*127,840+abs(offset)*3),"angle":offset*.025,"scale":.91}
+			var step = minf(132.0,(mobile_w-160.0)/4.0)
+			return {"pos":Vector2(middle+offset*step,board_bottom-105),"angle":0.0,"scale":.96}
 		if seats==2 or p==2:
-			return {"pos":Vector2(360-offset*89,245 if seats==2 else 206),"angle":0.0,"scale":.62}
-		return {"pos":Vector2(64 if p==1 else 656,575+offset*33),"angle":0.0,"scale":.40}
+			return {"pos":Vector2(middle-offset*100,board_top+89),"angle":0.0,"scale":.65}
+		var side_y = board_top+290.0
+		return {"pos":Vector2(70 if p==1 else mobile_w-70,side_y+offset*31),"angle":0.0,"scale":.40}
 	var pos = Vector2(800+offset*145,710+abs(offset)*5)
 	var ang = offset*.047
 	var sc = 1.16 if p == 0 else .79
@@ -234,14 +266,19 @@ func layout_table(cards: Array, duration: float, incoming: int = -1) -> void:
 	if portrait:
 		var cols = 4
 		var lines = maxi(1,int(ceil(cards.size()/float(cols))))
-		var sc = minf(.73,1.65/lines)
+		var upper = board_top+190.0
+		var lower = board_bottom-248.0
+		var avail = maxf(85.0,lower-upper)
+		var width = mobile_w-230.0
+		var sc = minf(.90,minf(width/(cols*145.0),avail/(lines*197.0)))
+		if cards.size()<4: sc=minf(.94,minf(width/(maxi(1,cards.size())*145.0),avail/197.0))
 		var dx = 145.0*sc
 		var dy = 197.0*sc
 		for i in range(cards.size()):
 			var row = int(i/cols)
 			var n = mini(cols,cards.size()-row*cols)
-			var x = 360+(i%cols-(n-1)/2.0)*dx
-			var y = 545+(row-(lines-1)/2.0)*dy
+			var x = mobile_w/2.0+(i%cols-(n-1)/2.0)*dx
+			var y = (upper+lower)/2.0+(row-(lines-1)/2.0)*dy
 			place(cards[i],Vector2(x,y),0,true,sc,0.0,190 if cards[i]==incoming else 80+i,duration)
 		return
 	var columns = 6 if seats == 2 else 5
@@ -288,13 +325,13 @@ func mark_cards(cards: Array) -> void:
 func toggle_reading() -> void:
 	if not reading: return
 	reading_paused = not reading_paused
-	read_button.text = "Continuar explicación" if reading_paused else "Pausar explicación"
+	read_button.text = ("Seguir" if reading_paused else "Pausa") if portrait else ("Continuar explicación" if reading_paused else "Pausar explicación")
 
 func wait_reading(duration: float, token: int) -> void:
 	# Time only advances while the explanation is not paused. No blocking main thread.
 	reading = true
 	reading_paused = false
-	read_button.text = "Pausar explicación"
+	read_button.text = "Pausa" if portrait else "Pausar explicación"
 	read_button.visible = pace != 2 and coach_on
 	var elapsed = 0.0
 	while elapsed < duration:
@@ -488,43 +525,87 @@ func make_ui() -> void:
 	victory.hide()
 	make_settings()
 
+func measure_mobile() -> void:
+	var physical = Vector2(get_window().size)
+	if physical.x<=0 or physical.y<=0: return
+	var factor = minf(physical.x/720.0,physical.y/1280.0)
+	mobile_w = maxf(720.0,physical.x/factor)
+	mobile_h = maxf(1280.0,physical.y/factor)
+	safe_top = 12.0
+	safe_bottom = 12.0
+	var screen = DisplayServer.screen_get_size()
+	var safe = DisplayServer.get_display_safe_area()
+	if safe.size.x>0 and safe.size.y>0 and absf(float(screen.y)-physical.y)<100.0:
+		safe_top = clampf(float(safe.position.y)/factor+8.0,12.0,96.0)
+		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
+	footer_top = mobile_h-safe_bottom-65.0
+	coach_top = footer_top-10.0-clampf(mobile_h*.252,324.0,420.0)
+	board_top = safe_top+166.0
+	board_bottom = coach_top-10.0
+
+func set_mobile_rect(control: Control, rect: Rect2) -> void:
+	control.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	control.position=rect.position
+	control.size=rect.size
+
+func request_mobile_resize() -> void:
+	mobile_resize_pending=true
+	if not busy or not active: refresh_mobile.call_deferred()
+
+func refresh_mobile() -> void:
+	if not portrait or not is_instance_valid(mobile_header): return
+	if busy and active:
+		mobile_resize_pending=true
+		return
+	mobile_resize_pending=false
+	measure_mobile()
+	mobile_base.size=Vector2(mobile_w,mobile_h)
+	mobile_felt.position=Vector2(12,board_top)
+	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
+	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,90))
+	set_mobile_rect(mobile_info,Rect2(12,safe_top+98,mobile_w-24,60))
+	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-10))
+	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,65))
+	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-245,mobile_w,27))
+	set_mobile_rect(mobile_board_label,Rect2(0,board_top+10,mobile_w,23))
+	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))
+	if active: redraw(false,.16)
+
 func make_portrait_ui() -> void:
-	ui.theme.default_font_size = 24
-	var top = panel_at(ui,Vector4(0,0,1,0),Vector4(12,10,-12,96))
+	ui.theme.default_font_size = 23
+	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+90))
 	var header = HBoxContainer.new()
-	top.add_child(header)
+	header.add_theme_constant_override("separation",8)
+	mobile_header.add_child(header)
 	var brand = vbox(header,0)
 	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	brand.add_child(text_label("CUARENTA",30,GOLD))
-	score_text = text_label("TÚ 00  ·  RIVAL 00",25)
+	brand.add_child(text_label("CUARENTA",29,GOLD))
+	score_text = text_label("TÚ 00  ·  RIVAL 00",26)
 	brand.add_child(score_text)
 	header.add_child(button("Reglas",func(): rules_panel.visible = not rules_panel.visible))
 	header.add_child(button("Menú",show_menu))
-	var info = panel_at(ui,Vector4(0,0,1,0),Vector4(12,104,-12,162))
-	var ib = vbox(info,0)
-	status_text = text_label("",18,GOLD)
+	mobile_info = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top+98,mobile_w-12,safe_top+158))
+	var ib = vbox(mobile_info,0)
+	status_text = text_label("",19,GOLD)
 	status_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ib.add_child(status_text)
 	log_text = RichTextLabel.new()
 	ui.add_child(log_text)
 	log_text.hide()
-	var center = text_label("Q U I T O   •   N O I R",24,Color("716344"))
-	center.position = Vector2(0,340)
-	center.size = Vector2(720,35)
-	center.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(center)
-	var hand_label = text_label("T U   M A N O",21,GOLD)
-	hand_label.position = Vector2(0,733)
-	hand_label.size = Vector2(720,32)
-	hand_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hand_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.add_child(hand_label)
-	coach_panel = panel_at(ui,Vector4(0,0,1,0),Vector4(12,938,-12,1198))
-	var cb = vbox(coach_panel,5)
+	mobile_board_label = text_label("Q U I T O   •   N O I R",17,Color("a08a5c"))
+	mobile_board_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mobile_board_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(mobile_board_label)
+	mobile_hand_label = text_label("T U   M A N O",19,GOLD)
+	mobile_hand_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mobile_hand_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(mobile_hand_label)
+	coach_panel = panel_at(ui,Vector4.ZERO,Vector4(12,coach_top,mobile_w-12,footer_top-10))
+	var cb = vbox(coach_panel,6)
 	var line = HBoxContainer.new()
+	line.add_theme_constant_override("separation",8)
 	cb.add_child(line)
-	turn_text = text_label("",21,GOLD)
+	turn_text = text_label("",20,GOLD)
 	turn_text.clip_text = true
 	turn_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(turn_text)
@@ -532,35 +613,40 @@ func make_portrait_ui() -> void:
 	read_button = button("Pausa",toggle_reading)
 	line.add_child(read_button)
 	read_button.hide()
-	var lesson_scroll = ScrollContainer.new()
-	lesson_scroll.custom_minimum_size.y = 90
-	lesson_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lesson_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cb.add_child(lesson_scroll)
-	coach_text = text_label("",21)
+	mobile_lesson_scroll = ScrollContainer.new()
+	mobile_lesson_scroll.custom_minimum_size.y = 105
+	mobile_lesson_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mobile_lesson_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cb.add_child(mobile_lesson_scroll)
+	coach_text = text_label("",22)
 	coach_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	coach_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lesson_scroll.add_child(coach_text)
-	var capture_scroll = ScrollContainer.new()
-	capture_scroll.custom_minimum_size.y = 58
-	capture_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	cb.add_child(capture_scroll)
+	mobile_lesson_scroll.add_child(coach_text)
+	mobile_capture_scroll = ScrollContainer.new()
+	mobile_capture_scroll.custom_minimum_size.y = 75
+	mobile_capture_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cb.add_child(mobile_capture_scroll)
 	options_box = HBoxContainer.new()
-	capture_scroll.add_child(options_box)
+	options_box.add_theme_constant_override("separation",8)
+	mobile_capture_scroll.add_child(options_box)
 	play_button = button("JUGAR CARTA",human_play)
 	play_button.custom_minimum_size.y = 58
+	play_button.add_theme_stylebox_override("normal",style(Color("43351d"),GOLD))
+	play_button.add_theme_color_override("font_color",Color("fff0c6"))
 	cb.add_child(play_button)
-	var bottom = panel_at(ui,Vector4(0,1,1,1),Vector4(12,-72,-12,-10))
+	mobile_footer = panel_at(ui,Vector4.ZERO,Vector4(12,footer_top,mobile_w-12,mobile_h-safe_bottom))
 	var br = HBoxContainer.new()
-	bottom.add_child(br)
-	var word = text_label("NOIR  /  "+VERSION,19,GOLD)
+	br.add_theme_constant_override("separation",8)
+	mobile_footer.add_child(br)
+	var word = text_label("NOIR "+VERSION,17,GOLD)
 	word.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	br.add_child(word)
+	sound_button=button("Sonido",toggle_sound)
+	sound_button.add_theme_font_size_override("font_size",20)
+	br.add_child(sound_button)
 	br.add_child(button("Ajustes",func(): settings_panel.visible = not settings_panel.visible))
 	br.add_child(button("Historial",show_history))
-	fx = text_label("",31,GOLD)
-	fx.position = Vector2(10,410)
-	fx.size = Vector2(700,52)
+	fx = text_label("",28,GOLD)
 	fx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(fx)
@@ -578,6 +664,14 @@ func make_portrait_ui() -> void:
 	vb.add_child(button("Volver al salón",show_menu))
 	victory.hide()
 	make_settings()
+	refresh_mobile()
+
+func toggle_sound() -> void:
+	sound_on=not sound_on
+	if is_instance_valid(sound_check): sound_check.set_pressed_no_signal(sound_on)
+	save_preferences()
+	update_ui()
+	if sound_on: play_sound("play")
 
 func show_history() -> void:
 	var dialog = AcceptDialog.new()
@@ -597,7 +691,7 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.4",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.4.1",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -619,7 +713,7 @@ func make_menu() -> void:
 		menu_profile.add_item(Rules.profile(i).name)
 	box.add_child(menu_profile)
 	menu_visible = CheckButton.new()
-	menu_visible.text = "Mostrar cartas de los rivales (entrenamiento)"
+	menu_visible.text = "Ver cartas del rival (práctica)" if portrait else "Mostrar cartas de los rivales (entrenamiento)"
 	box.add_child(menu_visible)
 	box.add_child(button("COMENZAR PARTIDA",start_match))
 	resume_button = button("Continuar partida guardada",resume_match)
@@ -710,7 +804,8 @@ func new_hand() -> void:
 	var center = deck_position()
 	var split = timing(.60,.40,.13)
 	for i in range(deck.size()):
-		var offset = -48.0 if i<20 else 48.0
+		var spread = 22.0 if portrait else 48.0
+		var offset = -spread if i<20 else spread
 		place(deck[i],center+Vector2(offset,-(i%20)*.55),-.13 if i<20 else .13,false,.68,0.0,1+i,split)
 	play_sound("deal")
 	await get_tree().create_timer(split+.06).timeout
@@ -810,7 +905,7 @@ func finish(side: int) -> void:
 	update_ui()
 
 func play_sound(id: String) -> void:
-	if not sound_on: return
+	if not sound_on or volume_level<=0.0: return
 	audio.stream = sound_cache[id]
 	audio.pitch_scale = randf_range(.96,1.04) if id in ["play","deal","capture"] else 1.0
 	audio.play()
@@ -830,6 +925,9 @@ func is_enemy(p: int) -> bool:
 
 func schedule_turn(delay: float = .35) -> void:
 	if winner >= 0 or menu.visible: return
+	if portrait and mobile_resize_pending:
+		busy=false
+		refresh_mobile()
 	clear_stage()
 	if turn == 0:
 		busy = false
@@ -1017,7 +1115,7 @@ func select_card(c: int) -> void:
 	redraw()
 
 func human_play() -> void:
-	if selected < 0 or choices.is_empty() or busy or turn != 0 or winner >= 0 or menu.visible or rules_panel.visible: return
+	if selected < 0 or choices.is_empty() or busy or turn != 0 or winner >= 0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
 	await execute_move(0,selected,choices[choice_idx])
 
 func update_ui() -> void:
@@ -1027,27 +1125,41 @@ func update_ui() -> void:
 		pace_button.text = "Ritmo: "+PACES[pace]
 		pace_button.disabled = busy and active and not menu.visible
 	if is_instance_valid(fps_button): fps_button.text = "FPS: %d" % fps_limit
+	if is_instance_valid(sound_button): sound_button.text = "Sonido ✓" if sound_on else "Silencio"
 	if not active: return
 	status_text.text = "%s\nVuelta %d · Reparto %d\nReparte: %s\nMazo: %d\nCartón: %d / %d\nMesa: %d cartas" % [cfg.name,hand_number,deal_number,names[dealer],deck.size(),piles[0].size(),piles[1].size(),table.size()]
 	if portrait:
 		status_text.text = "Vuelta %d · Reparto %d · Mazo %d · Cartón %d/%d" % [hand_number,deal_number,deck.size(),piles[0].size(),piles[1].size()]
 	log_text.text = "\n\n".join(PackedStringArray(history))
-	turn_text.text = ("PARTIDA TERMINADA" if winner>=0 else (stage_actor+" · " if not stage_actor.is_empty() else "")+stage_title if not stage_title.is_empty() else "TU TURNO · selecciona una carta" if turn==0 and not busy else "Juega %s…" % names[turn])+"   |   "+("Sonido" if sound_on else "Silencio")
-	for n in options_box.get_children():
-		options_box.remove_child(n)
-		n.queue_free()
-	if selected >= 0 and not choices.is_empty():
-		for i in range(choices.size()):
-			var o = choices[i]
-			var label = ("● " if i==choice_idx else "○ ")+o.desc+"\n"+(Rules.names(o.take) if not o.take.is_empty() else "Sin captura")+"  +"+str(o.points)
-			var b = button(label,func(): choice_idx = i; redraw())
-			b.add_theme_font_size_override("font_size",15)
-			b.custom_minimum_size.y = 53
-			if portrait: b.custom_minimum_size.x = 180
-			options_box.add_child(b)
-	else:
-		options_box.add_child(text_label("Animación en curso" if busy else "Selecciona una carta",15))
+	var turn_caption = "PARTIDA TERMINADA" if winner>=0 else (stage_actor+" · " if not stage_actor.is_empty() else "")+stage_title if not stage_title.is_empty() else "TU TURNO · elige carta" if turn==0 and not busy else "Juega %s…" % names[turn]
+	turn_text.text = turn_caption if portrait else turn_caption+"   |   "+("Sonido" if sound_on else "Silencio")
+	var signature = str(selected)+":"+str(choice_idx)+":"+str(choices)+":"+str(busy)
+	if options_signature!=signature:
+		var selection_changed = not options_signature.begins_with(str(selected)+":")
+		options_signature=signature
+		for n in options_box.get_children():
+			options_box.remove_child(n)
+			n.queue_free()
+		if selected >= 0 and not choices.is_empty():
+			for i in range(choices.size()):
+				var o = choices[i]
+				var label = ("● " if i==choice_idx else "○ ")+o.desc+"\n"+(Rules.names(o.take) if not o.take.is_empty() else "Sin captura")+"  +"+str(o.points)
+				if portrait:
+					var title = "DEJAR EN MESA" if o.take.is_empty() else "CAÍDA + LIMPIA" if o.fall and o.clean else "CAÍDA" if o.fall else "LIMPIA" if o.clean else "SUMA / SECUENCIA" if o.base.size()>1 else "IGUALDAD / SECUENCIA" if o.take.size()>1 else "IGUALDAD"
+					label = ("✓ " if i==choice_idx else "")+title+"\n"+("%d cartas · +%d pts" % [o.take.size()+1,o.points] if not o.take.is_empty() else "Sin captura · +0")
+				var btn = button(label,func(): choice_idx = i; redraw())
+				btn.add_theme_font_size_override("font_size",19 if portrait else 15)
+				btn.custom_minimum_size.y = 59 if portrait else 53
+				if portrait:
+					btn.custom_minimum_size.x = 260
+					if i==choice_idx:
+						btn.add_theme_stylebox_override("normal",style(Color("44371f"),GOLD))
+				options_box.add_child(btn)
+			if portrait and selection_changed: mobile_capture_scroll.scroll_horizontal=0
+		else:
+			options_box.add_child(text_label("Animación en curso" if busy else "Selecciona una carta",18 if portrait else 15))
 	play_button.disabled = selected < 0 or busy or turn!=0 or winner>=0
+	var previous_lesson = coach_text.text
 	if winner >= 0: coach_text.text = "La partida ha terminado."
 	elif not stage_title.is_empty():
 		coach_text.text = stage_title+"\n"+stage_detail if coach_on else stage_title
@@ -1058,9 +1170,10 @@ func update_ui() -> void:
 		var o = choices[choice_idx]
 		coach_text.text = Rules.card_name(selected)+"\n"+Lesson.explain(selected,o,scores[0],cfg)
 	else: coach_text.text = "¿Puedes igualar, sumar o iniciar una secuencia? Si no, evita regalar una caída."
+	if portrait and previous_lesson!=coach_text.text: mobile_lesson_scroll.scroll_vertical=0
 
 func show_hint() -> void:
-	if not active or turn!=0 or busy or winner>=0: return
+	if not active or turn!=0 or busy or winner>=0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
 	var move = choose_ai(0,true)
 	select_card(move.card)
 	for i in range(choices.size()):
@@ -1077,6 +1190,7 @@ func show_hint() -> void:
 			if Rules.rank(k)==Rules.rank(move.card): n += 1
 		reason = "Quedan %d cartas de ese valor fuera de las conocidas. %s" % [4-n,"No hay riesgo de caída directa." if n==4 else "Podrían estar en el mazo o en otras manos."]
 	coach_text.text = "PISTA · "+Rules.card_name(move.card)+"\n"+reason+"\nSolo sugerencia: puedes elegir otra jugada."
+	if portrait: mobile_lesson_scroll.scroll_vertical=0
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -1166,13 +1280,14 @@ func load_preferences() -> void:
 			sayings = clampi(int(d.get("sayings",1)),0,2)
 			vibration = bool(d.get("vibration",true))
 			sound_on = bool(d.get("sound",true))
+			volume_level = clampf(float(d.get("volume",0.80)),0.0,1.0)
 
 func save_preferences() -> void:
 	var f = FileAccess.open("user://noir_settings.json",FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on}))
+	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level}))
 
 func make_settings() -> void:
-	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-330,320,330) if portrait else Vector4(-300,-320,300,320))
+	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-405,320,405) if portrait else Vector4(-300,-320,300,320))
 	var b = vbox(settings_panel,9)
 	b.add_child(text_label("AJUSTES NOIR",32,GOLD))
 	b.add_child(text_label("Ritmo y rendimiento",22))
@@ -1190,11 +1305,33 @@ func make_settings() -> void:
 		save_preferences()
 		update_ui())
 	b.add_child(economy)
-	var sound = CheckButton.new()
-	sound.text="Sonido"
-	sound.button_pressed=sound_on
-	sound.toggled.connect(func(value: bool): sound_on=value; save_preferences())
-	b.add_child(sound)
+	sound_check = CheckButton.new()
+	sound_check.text="Sonido"
+	sound_check.button_pressed=sound_on
+	sound_check.toggled.connect(func(value: bool):
+		sound_on=value
+		save_preferences()
+		update_ui()
+		if value: play_sound("play"))
+	b.add_child(sound_check)
+	var volume_row=HBoxContainer.new()
+	b.add_child(volume_row)
+	var volume_text=text_label("Volumen %d%%" % int(volume_level*100),20)
+	volume_row.add_child(volume_text)
+	volume_slider=HSlider.new()
+	volume_slider.min_value=0.0
+	volume_slider.max_value=1.0
+	volume_slider.step=.05
+	volume_slider.value=volume_level
+	volume_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	volume_slider.custom_minimum_size=Vector2(180,42)
+	volume_row.add_child(volume_slider)
+	volume_slider.value_changed.connect(func(value: float):
+		volume_level=value
+		audio.volume_db=linear_to_db(maxf(value,.001))
+		volume_text.text="Volumen %d%%" % int(value*100)
+		save_preferences())
+	volume_slider.drag_ended.connect(func(_changed: bool): play_sound("play"))
 	var vib = CheckButton.new()
 	vib.text="Vibración táctil"
 	vib.button_pressed=vibration

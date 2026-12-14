@@ -1,5 +1,6 @@
 extends Control
 signal closed
+signal cue(id: String)
 const R=preload("res://src/rules.gd")
 const L=preload("res://src/lesson.gd")
 const T=preload("res://src/training.gd")
@@ -242,6 +243,7 @@ func card(row: HBoxContainer,c: int,interactive: bool,last: bool) -> void:
 	if interactive: pic.pressed.connect(func(): choose(c))
 func choose(c: int) -> void:
 	if answered: return
+	cue.emit("select")
 	selected=c
 	for k in q.hand: pictures[k].cap.modulate=Color("f6d17e") if k==c else Color.WHITE
 	choices=R.options(c,q.table,q.last,q.enemy,q.score,R.profile(q.profile))
@@ -282,6 +284,7 @@ func submit() -> void:
 		if ok:
 			for c in o.take: pictures[c].cap.modulate=GOLD
 	var e={"topic":T.TOPICS[int(q.topic)],"seconds":elapsed,"correct":ok,"hint":hinted,"question":q.duplicate(true),"profile":q.profile}
+	cue.emit("correct" if ok else "error")
 	M.record("academy",e)
 	session_results.append(e)
 	if not ok and mode!="speed":

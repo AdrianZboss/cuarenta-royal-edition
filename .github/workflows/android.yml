@@ -7,6 +7,7 @@ on:
       - 'project.godot'
       - 'src/**'
       - 'assets/**'
+      - 'tools/**'
       - 'export_presets.cfg'
       - 'Cuarenta_*.zip'
   workflow_dispatch:
@@ -91,11 +92,13 @@ jobs:
       - name: Importar y exportar APK
         run: |
           set -euo pipefail
+          python3 tools/generate_casino_audio.py
           godot --headless --editor --path . --import 2>&1 | tee /tmp/import.log
           if grep -E 'Parse Error|Failed to load script|SCRIPT ERROR' /tmp/import.log; then exit 1; fi
           godot --headless --path . --script tests/test_rules.gd
           godot --headless --path . --script tests/test_training.gd
           godot --headless --path . --script tests/test_tutor.gd
+          godot --headless --path . --script tests/test_tutor_layout.gd
           godot --headless --path . --export-release 'Android ARM64' "$PWD/build/Cuarenta_Monte_Carlo_Android.apk" 2>&1 | tee /tmp/export.log
           test -s build/Cuarenta_Monte_Carlo_Android.apk
           if grep -E 'ERROR:|Export failed' /tmp/export.log; then exit 1; fi
@@ -117,4 +120,4 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
           test -n "$VERSION"
-          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir 0.5.2: tutor interactivo durante partidas, naipes vivos, reflejos animados y métricas de aprendizaje. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt
+          gh release create "v${VERSION}-android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --target "$GITHUB_SHA" --title "Cuarenta Royal Edition $VERSION Android" --latest --notes 'APK ARM64. Quito Noir 0.5.3: tutor con temporizador reservado, audio original de casino y ambiente ajustable. Pendiente de prueba en teléfono.' build/Cuarenta_Monte_Carlo_Android.apk build/SHA256SUMS.txt

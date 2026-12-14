@@ -2,7 +2,12 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.5.2"
+const VERSION = "0.5.3"
+var audio_voices: Array[AudioStreamPlayer]=[]
+var next_voice=0
+var ambience: AudioStreamPlayer
+var ambience_on=true
+var ambience_level=.16
 const TutorQuestions=preload("res://src/tutor_questions.gd")
 const Tutor=preload("res://src/tutor_panel.gd")
 var tutor: Control
@@ -174,6 +179,7 @@ func _ready() -> void:
 	ui.add_child(academy)
 	academy.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	academy.closed.connect(func(): academy.hide())
+	academy.cue.connect(play_sound)
 	academy.hide()
 	native_update = NativeUpdate.new()
 	ui.add_child(native_update)
@@ -182,6 +188,9 @@ func _ready() -> void:
 	tutor=Tutor.new()
 	ui.add_child(tutor)
 	tutor.closed.connect(func(): tutor.hide())
+	tutor.cue.connect(play_sound)
+	tutor.visibility_changed.connect(func():
+		if is_instance_valid(coach_panel): coach_panel.visible=not tutor.visible)
 	tutor.prepare.connect(prepare_tutor_move)
 	tutor.hide()
 	position_tutor()
@@ -232,12 +241,28 @@ func make_world() -> void:
 	for c in range(40):
 		card_textures[c] = load(Rules.card_file(c))
 	card_textures[-1] = preload("res://assets/cards/back.png")
-	audio = AudioStreamPlayer.new()
-	audio.volume_db = linear_to_db(maxf(volume_level,0.001))
-	audio.max_polyphony = 4
-	for id in ["deal","play","capture","fall","clean","combo","win"]:
-		sound_cache[id] = load("res://assets/audio/"+id+".wav")
-	add_child(audio)
+	for i in range(6):
+		var voice=AudioStreamPlayer.new()
+		voice.max_polyphony=1
+		add_child(voice)
+		audio_voices.append(voice)
+	audio=audio_voices[0]
+	for id in ["deal","play","capture","fall","clean","combo","win","select","correct","error"]:
+		var path="res://assets/audio/casino_"+id+".wav"
+		if ResourceLoader.exists(path):
+			sound_cache[id]=load(path)
+		else:
+			var old_id="play" if id in ["select","correct","error"] else id
+			sound_cache[id]=load("res://assets/audio/"+old_id+".wav")
+	ambience=AudioStreamPlayer.new()
+	add_child(ambience)
+	if ResourceLoader.exists("res://assets/audio/casino_room.wav"):
+		var room=load("res://assets/audio/casino_room.wav").duplicate() as AudioStreamWAV
+		room.loop_mode=AudioStreamWAV.LOOP_FORWARD
+		room.loop_begin=0
+		room.loop_end=int(room.get_length()*room.mix_rate)
+		ambience.stream=room
+	refresh_sound_mix()
 
 func deck_position() -> Vector2:
 	return Vector2(74,board_top+190) if portrait else (Vector2(315,430) if seats==2 else Vector2(365,270))
@@ -818,6 +843,7 @@ func make_portrait_ui() -> void:
 
 func toggle_sound() -> void:
 	sound_on=not sound_on
+	refresh_sound_mix()
 	if is_instance_valid(sound_check): sound_check.set_pressed_no_signal(sound_on)
 	save_preferences()
 	update_ui()
@@ -841,7 +867,7 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.5.2",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.5.3",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -1006,7 +1032,7 @@ func deal() -> void:
 			var target = hand_target(p,j,5)
 			place(c,target.pos,target.angle,p==0 or open_hands,target.scale,0.0,130+j,travel)
 			stage("REPARTIENDO","%s recibe su carta %d de 5. Quedan %d en el mazo." % [names[p],j+1,deck.size()],names[dealer])
-			play_sound("play")
+			play_sound("deal")
 			await get_tree().create_timer(interval).timeout
 			if token != generation: return
 	await get_tree().create_timer(travel+.05).timeout
@@ -1088,10 +1114,27 @@ func finish(side: int) -> void:
 	update_ui()
 
 func play_sound(id: String) -> void:
-	if not sound_on or volume_level<=0.0: return
-	audio.stream = sound_cache[id]
-	audio.pitch_scale = randf_range(.96,1.04) if id in ["play","deal","capture"] else 1.0
-	audio.play()
+	if not sound_on or volume_level<=0.0 or not sound_cache.has(id): return
+	var voice: AudioStreamPlayer=audio_voices[next_voice]
+	for v in audio_voices:
+		if not v.playing:
+			voice=v
+			break
+	next_voice=(next_voice+1)%audio_voices.size()
+	voice.stream=sound_cache[id]
+	voice.volume_db=linear_to_db(maxf(volume_level,.001))-3.0
+	voice.pitch_scale=randf_range(.94,1.06) if id in ["play","deal","capture","select"] else 1.0
+	voice.play()
+
+func refresh_sound_mix() -> void:
+	for voice in audio_voices:
+		voice.volume_db=linear_to_db(maxf(volume_level,.001))-3.0
+		if not sound_on or volume_level<=0.0: voice.stop()
+	if not is_instance_valid(ambience): return
+	ambience.volume_db=linear_to_db(maxf(volume_level*ambience_level,.0001))-5.0
+	if sound_on and ambience_on and volume_level>0.0 and ambience_level>0.0 and ambience.stream!=null:
+		if not ambience.playing: ambience.play()
+	elif ambience.playing: ambience.stop()
 
 func flash(s: String) -> void:
 	if is_instance_valid(fx_tween): fx_tween.kill()
@@ -1310,6 +1353,7 @@ func finish_deal() -> void:
 func select_card(c: int) -> void:
 	if not active or turn != 0 or busy or winner >= 0 or menu.visible: return
 	if not hands[0].has(c): return
+	if selected!=c: play_sound("select")
 	selected = c
 	choices = Rules.options(c,table,last,is_enemy(0),scores[0],cfg)
 	choices.sort_custom(func(a,b): return a.points*20+a.take.size() > b.points*20+b.take.size())
@@ -1504,10 +1548,12 @@ func load_preferences() -> void:
 			intro_enabled=bool(d.get("intro",true))
 			tutor_auto=bool(d.get("tutor_auto",true))
 			live_faces=bool(d.get("live_faces",true))
+			ambience_on=bool(d.get("ambience_on",true))
+			ambience_level=clampf(float(d.get("ambience_level",.16)),0.0,1.0)
 
 func save_preferences() -> void:
 	var f = FileAccess.open("user://noir_settings.json",FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on,"premium_fx":premium_fx,"intro":intro_enabled,"tutor_auto":tutor_auto,"live_faces":live_faces}))
+	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on,"premium_fx":premium_fx,"intro":intro_enabled,"tutor_auto":tutor_auto,"live_faces":live_faces,"ambience_on":ambience_on,"ambience_level":ambience_level}))
 
 func make_settings() -> void:
 	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-490,320,490) if portrait else Vector4(-300,-420,300,420))
@@ -1537,6 +1583,7 @@ func make_settings() -> void:
 	sound_check.button_pressed=sound_on
 	sound_check.toggled.connect(func(value: bool):
 		sound_on=value
+		refresh_sound_mix()
 		save_preferences()
 		update_ui()
 		if value: play_sound("play"))
@@ -1555,10 +1602,32 @@ func make_settings() -> void:
 	volume_row.add_child(volume_slider)
 	volume_slider.value_changed.connect(func(value: float):
 		volume_level=value
-		audio.volume_db=linear_to_db(maxf(value,.001))
+		refresh_sound_mix()
 		volume_text.text="Volumen %d%%" % int(value*100)
 		save_preferences())
 	volume_slider.drag_ended.connect(func(_changed: bool): play_sound("play"))
+	var room_toggle=CheckButton.new()
+	room_toggle.text="Ambiente de salón"
+	room_toggle.button_pressed=ambience_on
+	room_toggle.toggled.connect(func(value: bool): ambience_on=value; refresh_sound_mix(); save_preferences())
+	b.add_child(room_toggle)
+	var room_row=HBoxContainer.new()
+	b.add_child(room_row)
+	var room_text=text_label("Ambiente %d%%" % int(ambience_level*100),19)
+	room_row.add_child(room_text)
+	var room_slider=HSlider.new()
+	room_slider.min_value=0.0
+	room_slider.max_value=1.0
+	room_slider.step=.05
+	room_slider.value=ambience_level
+	room_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	room_slider.custom_minimum_size=Vector2(160,42)
+	room_row.add_child(room_slider)
+	room_slider.value_changed.connect(func(value: float):
+		ambience_level=value
+		room_text.text="Ambiente %d%%" % int(value*100)
+		refresh_sound_mix()
+		save_preferences())
 	var vib = CheckButton.new()
 	vib.text="Vibración táctil"
 	vib.button_pressed=vibration

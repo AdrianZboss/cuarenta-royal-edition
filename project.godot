@@ -19,6 +19,7 @@ window/handheld/keep_screen_on=true
 pointing/emulate_mouse_from_touch=true
 pointing/emulate_touch_from_mouse=false
 [rendering]
+textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/default_filters/use_nearest_mipmap_filter=false

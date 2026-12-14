@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/android.yml'
       - 'project.godot'
       - 'src/**'
       - 'assets/**'
@@ -28,7 +29,7 @@ jobs:
             unzip -q Cuarenta_recursos_2.zip
           fi
           test -f project.godot
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -37,7 +38,22 @@ jobs:
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$SDK"
-          sdkmanager --sdk_root="$SDK" 'platform-tools' 'build-tools;34.0.0' 'platforms;android-34'
+          MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$MANAGER" ]; then
+            MANAGER="$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$MANAGER" ]; then
+            curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+            unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+            mkdir -p "$SDK/cmdline-tools"
+            mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+            MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          set -o pipefail
+          "$MANAGER" --sdk_root="$SDK" 'platform-tools' 'build-tools;34.0.0' 'platforms;android-34'
       - name: Instalar Godot y plantillas 4.4.1
         run: |
           set -euo pipefail

@@ -674,11 +674,25 @@ func measure_mobile() -> void:
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
 	layout_mobile_zones()
 
+func mobile_zone_height(control: Control, floor_height: float) -> float:
+	if not is_instance_valid(control): return floor_height
+	return maxf(floor_height,ceilf(control.get_combined_minimum_size().y)+6.0)
+
+func mobile_header_height() -> float:
+	return mobile_zone_height(mobile_header,168.0)
+
+func mobile_info_height() -> float:
+	return mobile_zone_height(mobile_info,60.0)
+
+func mobile_footer_height() -> float:
+	return mobile_zone_height(mobile_footer,90.0)
+
 func layout_mobile_zones() -> void:
-	# Reserve enough for the largest visible state, not the text currently shown.
-	footer_top = mobile_h-safe_bottom-76.0
-	coach_top = footer_top-12.0-clampf(mobile_h*.224,352.0,390.0)
-	board_top = safe_top+188.0
+	# Allocate from the measured controls and then place the table in the remainder.
+	# Floors also cover delayed font/theme updates on mobile and headless tests.
+	footer_top = mobile_h-safe_bottom-mobile_footer_height()
+	coach_top = footer_top-12.0-mobile_zone_height(coach_panel,clampf(mobile_h*.224,352.0,390.0))
+	board_top = safe_top+mobile_header_height()+8.0+mobile_info_height()+8.0
 	board_bottom = coach_top-12.0
 
 func set_mobile_rect(control: Control, rect: Rect2) -> void:
@@ -701,15 +715,16 @@ func refresh_mobile() -> void:
 	if active: redraw(false,.16)
 
 func apply_mobile_rects() -> void:
+	layout_mobile_zones()
 	mobile_base.size=Vector2(mobile_w,mobile_h)
 	mobile_felt.position=Vector2(12,board_top)
 	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
 	table_ambient.position=mobile_felt.position+Vector2(3,3)
 	table_ambient.size=mobile_felt.size-Vector2(6,6)
-	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,132))
-	set_mobile_rect(mobile_info,Rect2(18,safe_top+140,mobile_w-36,40))
+	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,mobile_header_height()))
+	set_mobile_rect(mobile_info,Rect2(18,safe_top+mobile_header_height()+8.0,mobile_w-36,mobile_info_height()))
 	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-12))
-	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,76))
+	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,mobile_footer_height()))
 	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-252,mobile_w,25))
 	set_mobile_rect(mobile_board_label,Rect2(0,board_top+5,mobile_w,21))
 	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))

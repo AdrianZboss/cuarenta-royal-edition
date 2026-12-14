@@ -2,7 +2,24 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.4.1"
+const VERSION = "0.4.2"
+const Academy = preload("res://src/academy.gd")
+const TableEffects = preload("res://src/table_effects.gd")
+const NativeUpdate = preload("res://src/native_update.gd")
+var academy: Control
+var table_effects: Node2D
+var native_update: Control
+var update_asset: Dictionary = {}
+var score_labels: Array[Label] = []
+var score_bars: Array[ProgressBar] = []
+var score_tags: Array[Label] = []
+var effects_on = true
+var swipe_on = true
+var touch_card = -1
+var touch_index = -1
+var touch_start = Vector2.ZERO
+var touch_offset = Vector2.ZERO
+var touch_dragging = false
 const NOIR = preload("res://src/noir.gdshader")
 var portrait = false
 var mobile_w = 720.0
@@ -125,6 +142,15 @@ func _ready() -> void:
 	make_ui()
 	load_stats()
 	show_menu()
+	academy = Academy.new()
+	ui.add_child(academy)
+	academy.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	academy.closed.connect(func(): academy.hide())
+	academy.hide()
+	native_update = NativeUpdate.new()
+	ui.add_child(native_update)
+	native_update.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	native_update.hide()
 	if portrait:
 		get_window().size_changed.connect(request_mobile_resize)
 		refresh_mobile.call_deferred()
@@ -150,6 +176,10 @@ func make_world() -> void:
 	card_root = Node2D.new()
 	card_root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(card_root)
+	table_effects = TableEffects.new()
+	table_effects.z_index=250
+	add_child(table_effects)
+	table_effects.game=self
 	for c in range(40):
 		card_textures[c] = load(Rules.card_file(c))
 	card_textures[-1] = preload("res://assets/cards/back.png")
@@ -304,6 +334,7 @@ func stage(title: String, detail: String, actor: String = "") -> void:
 	update_ui()
 
 func clear_stage() -> void:
+	if is_instance_valid(table_effects): table_effects.clear_bursts()
 	stage_title = ""
 	stage_detail = ""
 	stage_actor = ""
@@ -540,7 +571,7 @@ func measure_mobile() -> void:
 		safe_bottom = clampf(float(screen.y-safe.end.y)/factor+8.0,12.0,80.0)
 	footer_top = mobile_h-safe_bottom-65.0
 	coach_top = footer_top-10.0-clampf(mobile_h*.252,324.0,420.0)
-	board_top = safe_top+166.0
+	board_top = safe_top+224.0
 	board_bottom = coach_top-10.0
 
 func set_mobile_rect(control: Control, rect: Rect2) -> void:
@@ -562,8 +593,8 @@ func refresh_mobile() -> void:
 	mobile_base.size=Vector2(mobile_w,mobile_h)
 	mobile_felt.position=Vector2(12,board_top)
 	mobile_felt.size=Vector2(mobile_w-24,board_bottom-board_top)
-	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,90))
-	set_mobile_rect(mobile_info,Rect2(12,safe_top+98,mobile_w-24,60))
+	set_mobile_rect(mobile_header,Rect2(12,safe_top,mobile_w-24,148))
+	set_mobile_rect(mobile_info,Rect2(12,safe_top+156,mobile_w-24,60))
 	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-10))
 	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,65))
 	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-245,mobile_w,27))
@@ -573,18 +604,46 @@ func refresh_mobile() -> void:
 
 func make_portrait_ui() -> void:
 	ui.theme.default_font_size = 23
-	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+90))
+	mobile_header = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top,mobile_w-12,safe_top+148))
+	var header_col = vbox(mobile_header,3)
 	var header = HBoxContainer.new()
 	header.add_theme_constant_override("separation",8)
-	mobile_header.add_child(header)
-	var brand = vbox(header,0)
+	header_col.add_child(header)
+	var brand = text_label("CUARENTA",27,GOLD)
 	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	brand.add_child(text_label("CUARENTA",29,GOLD))
-	score_text = text_label("TÚ 00  ·  RIVAL 00",26)
-	brand.add_child(score_text)
+	header.add_child(brand)
 	header.add_child(button("Reglas",func(): rules_panel.visible = not rules_panel.visible))
 	header.add_child(button("Menú",show_menu))
-	mobile_info = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top+98,mobile_w-12,safe_top+158))
+	score_text = text_label("",18)
+	score_text.hide()
+	header_col.add_child(score_text)
+	var score_row = HBoxContainer.new()
+	score_row.add_theme_constant_override("separation",14)
+	header_col.add_child(score_row)
+	for side in range(2):
+		var group = vbox(score_row,1)
+		group.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var top_line=HBoxContainer.new()
+		group.add_child(top_line)
+		var tag=text_label("TÚ" if side==0 else "RIVAL",19,GOLD if side==0 else Color("cdd4e1"))
+		tag.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		top_line.add_child(tag)
+		score_tags.append(tag)
+		var number=text_label("00 / 40",34,GOLD if side==0 else Color("e2e6ef"))
+		top_line.add_child(number)
+		score_labels.append(number)
+		var bar=ProgressBar.new()
+		bar.max_value=40.0
+		bar.show_percentage=false
+		bar.custom_minimum_size.y=8
+		bar.add_theme_stylebox_override("background",style(Color("30313a"),Color("30313a"),4))
+		var fill=StyleBoxFlat.new()
+		fill.bg_color=GOLD if side==0 else Color("a8b5cc")
+		fill.set_corner_radius_all(4)
+		bar.add_theme_stylebox_override("fill",fill)
+		group.add_child(bar)
+		score_bars.append(bar)
+	mobile_info = panel_at(ui,Vector4.ZERO,Vector4(12,safe_top+156,mobile_w-12,safe_top+216))
 	var ib = vbox(mobile_info,0)
 	status_text = text_label("",19,GOLD)
 	status_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -686,12 +745,12 @@ func show_history() -> void:
 	dialog.popup_centered()
 
 func make_menu() -> void:
-	menu = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-328,-490,328,490) if portrait else Vector4(-320,-410,320,410))
+	menu = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-328,-550,328,550) if portrait else Vector4(-320,-435,320,435))
 	var box = vbox(menu,10)
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.4.1",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.4.2",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -715,6 +774,7 @@ func make_menu() -> void:
 	menu_visible = CheckButton.new()
 	menu_visible.text = "Ver cartas del rival (práctica)" if portrait else "Mostrar cartas de los rivales (entrenamiento)"
 	box.add_child(menu_visible)
+	box.add_child(button("ACADEMIA · APRENDE DESDE CERO",open_academy))
 	box.add_child(button("COMENZAR PARTIDA",start_match))
 	resume_button = button("Continuar partida guardada",resume_match)
 	box.add_child(resume_button)
@@ -743,6 +803,8 @@ func toggle_fullscreen() -> void:
 	get_window().mode = Window.MODE_WINDOWED if mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 func show_menu() -> void:
+	touch_card=-1
+	touch_index=-1
 	generation += 1
 	clear_stage()
 	for t in card_tweens.values():
@@ -885,7 +947,19 @@ func add_log(s: String) -> void:
 
 func award(side: int, pts: int) -> void:
 	if pts <= 0 or winner >= 0: return
+	var gained=mini(40-scores[side],pts)
 	scores[side] = mini(40,scores[side]+pts)
+	update_ui()
+	if portrait and effects_on and score_labels.size()==2:
+		var number=score_labels[side]
+		number.pivot_offset=number.size/2.0
+		var glow=create_tween()
+		number.scale=Vector2.ONE*1.12
+		number.modulate=Color("fff6c9")
+		glow.tween_property(number,"scale",Vector2.ONE,.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		glow.parallel().tween_property(number,"modulate",Color.WHITE,.45)
+		table_effects.burst(Vector2(mobile_w/2.0,board_top+148),GOLD if side==0 else Color("dce6ff"),true)
+		flash(("TÚ" if side==0 else "RIVAL")+"  +"+str(gained)+" PUNTOS")
 	if scores[side] >= 40: finish(side)
 
 func finish(side: int) -> void:
@@ -997,6 +1071,7 @@ func execute_move(p: int, c: int, opt: Dictionary) -> void:
 	await get_tree().create_timer(travel+.04).timeout
 	if token != generation: return
 	play_sound("play")
+	if effects_on and card_nodes.has(c): table_effects.burst(card_nodes[c].position,Color("e9c77d"),false)
 	if opt.take.is_empty():
 		stage("DEJA EN MESA",explanation,names[p])
 		await wait_reading(timing(1.85,.90,.24),token)
@@ -1009,9 +1084,11 @@ func execute_move(p: int, c: int, opt: Dictionary) -> void:
 		# Every affected card stays face-up and highlighted while the lesson is shown.
 		mark_cards([c]+opt.take)
 		stage(opt.desc.to_upper(),explanation,names[p])
-		if opt.points > 0 and displayed.size() <= (6 if seats==2 else 5):
-			var caption = "CAÍDA + LIMPIA" if opt.fall and opt.clean and scores[p%2]<38 else "CAÍDA" if opt.fall else "LIMPIA"
-			flash(caption+"  +"+str(opt.points))
+		if effects_on:
+			var caption = "CAÍDA + LIMPIA" if opt.fall and opt.clean else "CAÍDA" if opt.fall else "LIMPIA" if opt.clean else "SECUENCIA" if opt.take.size()>opt.base.size() else "SUMA" if opt.base.size()>1 else "IGUALDAD"
+			flash(caption+("  +"+str(opt.points) if opt.points>0 else "  ·  CARTÓN"))
+			for k in [c]+opt.take:
+				if card_nodes.has(k): table_effects.burst(card_nodes[k].position,Color("ffd17a") if opt.points>0 else Color("a8e6dc"),opt.points>0)
 		if opt.fall and opt.clean: play_sound("combo")
 		elif opt.fall: play_sound("fall")
 		elif opt.clean: play_sound("clean")
@@ -1121,6 +1198,11 @@ func human_play() -> void:
 func update_ui() -> void:
 	if not is_instance_valid(score_text): return
 	score_text.text = ("%s %02d  ·  RIVAL %02d" if portrait else "%s  %02d / 40     •     RIVAL  %02d / 40") % ["EQUIPO" if seats==4 else "TÚ",scores[0],scores[1]]
+	if score_labels.size()==2:
+		score_tags[0].text="EQUIPO" if seats==4 else "TÚ"
+		for side in range(2):
+			score_labels[side].text="%02d / 40" % scores[side]
+			score_bars[side].value=scores[side]
 	if is_instance_valid(pace_button):
 		pace_button.text = "Ritmo: "+PACES[pace]
 		pace_button.disabled = busy and active and not menu.visible
@@ -1169,7 +1251,7 @@ func update_ui() -> void:
 	elif selected>=0:
 		var o = choices[choice_idx]
 		coach_text.text = Rules.card_name(selected)+"\n"+Lesson.explain(selected,o,scores[0],cfg)
-	else: coach_text.text = "¿Puedes igualar, sumar o iniciar una secuencia? Si no, evita regalar una caída."
+	else: coach_text.text = "Toca una carta y revisa la captura. Puedes pulsar Jugar o lanzarla hacia la mesa." if portrait and swipe_on else "¿Puedes igualar, sumar o iniciar una secuencia? Si no, evita regalar una caída."
 	if portrait and previous_lesson!=coach_text.text: mobile_lesson_scroll.scroll_vertical=0
 
 func show_hint() -> void:
@@ -1200,7 +1282,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode >= KEY_1 and event.keycode <= KEY_5:
 			var i = event.keycode-KEY_1
 			if i < hands[0].size(): select_card(hands[0][i])
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	if not portrait and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		if not active or turn!=0 or busy or menu.visible or rules_panel.visible or winner>=0 or (is_instance_valid(settings_panel) and settings_panel.visible): return
 		var best = -1
 		var distance = 100000.0
@@ -1281,13 +1363,15 @@ func load_preferences() -> void:
 			vibration = bool(d.get("vibration",true))
 			sound_on = bool(d.get("sound",true))
 			volume_level = clampf(float(d.get("volume",0.80)),0.0,1.0)
+			effects_on=bool(d.get("effects",true))
+			swipe_on=bool(d.get("swipe",true))
 
 func save_preferences() -> void:
 	var f = FileAccess.open("user://noir_settings.json",FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level}))
+	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on}))
 
 func make_settings() -> void:
-	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-405,320,405) if portrait else Vector4(-300,-320,300,320))
+	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-490,320,490) if portrait else Vector4(-300,-420,300,420))
 	var b = vbox(settings_panel,9)
 	b.add_child(text_label("AJUSTES NOIR",32,GOLD))
 	b.add_child(text_label("Ritmo y rendimiento",22))
@@ -1337,6 +1421,17 @@ func make_settings() -> void:
 	vib.button_pressed=vibration
 	vib.toggled.connect(func(value: bool): vibration=value; save_preferences())
 	b.add_child(vib)
+	var light=CheckButton.new()
+	light.text="Efectos luminosos"
+	light.button_pressed=effects_on
+	light.toggled.connect(func(value: bool): effects_on=value; save_preferences())
+	b.add_child(light)
+	if portrait:
+		var gesture=CheckButton.new()
+		gesture.text="Lanzar cartas con el dedo"
+		gesture.button_pressed=swipe_on
+		gesture.toggled.connect(func(value: bool): swipe_on=value; save_preferences())
+		b.add_child(gesture)
 	var trainer = CheckButton.new()
 	trainer.text="Explicaciones de Academia"
 	trainer.button_pressed=coach_on
@@ -1355,7 +1450,7 @@ func make_settings() -> void:
 
 func check_update() -> void:
 	if not update_link.is_empty():
-		OS.shell_open(update_link)
+		open_update_download()
 		return
 	if is_instance_valid(updater): return
 	updater = HTTPRequest.new()
@@ -1389,13 +1484,81 @@ func update_result(result: int, code: int, _headers: PackedStringArray, body: Pa
 			var link = str(asset.get("browser_download_url",""))
 			if link.begins_with("https://github.com/AdrianZboss/cuarenta-royal-edition/releases/download/"):
 				update_link=link if portrait else str(data.get("html_url",""))
+				update_asset=asset.duplicate()
+				update_asset["version"]=tag
 				update_button.text="Descargar versión "+tag
 				update_status.text="Nueva versión "+tag+" disponible"
 				var dialog=ConfirmationDialog.new()
 				dialog.title="Actualización disponible"
-				dialog.dialog_text="Cuarenta "+tag+" está disponible.\nDescargar e instalar desde GitHub."
-				dialog.confirmed.connect(func(): OS.shell_open(update_link); dialog.queue_free())
+				dialog.dialog_text="Cuarenta "+tag+" está disponible.\n"+("Descargar dentro del juego." if portrait else "Ver publicación en GitHub.")
+				dialog.confirmed.connect(func(): open_update_download(); dialog.queue_free())
 				dialog.canceled.connect(dialog.queue_free)
 				add_child(dialog)
 				dialog.popup_centered()
 				return
+
+
+func open_academy() -> void:
+	if not is_instance_valid(academy): return
+	academy.open_course(portrait)
+
+func open_update_download() -> void:
+	if portrait and is_instance_valid(native_update):
+		native_update.open_download(update_asset)
+	else:
+		OS.shell_open(update_link)
+
+func can_touch_card() -> bool:
+	return active and turn==0 and not busy and winner<0 and not menu.visible and not rules_panel.visible and not settings_panel.visible and not victory.visible and (not is_instance_valid(academy) or not academy.visible) and (not is_instance_valid(native_update) or not native_update.visible)
+
+func card_at_point(pos: Vector2) -> int:
+	var best=-1
+	var distance=INF
+	for c in hands[0]:
+		if not card_nodes.has(c): continue
+		var node=card_nodes[c]
+		var local_pos=node.to_local(pos)
+		var delta=pos-node.global_position
+		if absf(local_pos.x)<CARD_SIZE.x/2.0 and absf(local_pos.y)<CARD_SIZE.y/2.0 and delta.length()<distance:
+			distance=delta.length()
+			best=c
+	return best
+
+func _input(event: InputEvent) -> void:
+	if not portrait: return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if touch_index>=0 or not can_touch_card(): return
+			var c=card_at_point(event.position)
+			if c<0: return
+			touch_index=event.index
+			touch_card=c
+			touch_start=event.position
+			touch_offset=card_nodes[c].position-event.position
+			touch_dragging=false
+			if selected!=c: select_card(c)
+			if vibration: Input.vibrate_handheld(15)
+			get_viewport().set_input_as_handled()
+		elif event.index==touch_index:
+			var c=touch_card
+			var launch=touch_dragging and not event.canceled and can_touch_card() and selected==c and touch_start.y-event.position.y>85.0 and event.position.y<board_bottom-125.0
+			touch_index=-1
+			touch_card=-1
+			touch_dragging=false
+			get_viewport().set_input_as_handled()
+			if launch:
+				human_play()
+			elif can_touch_card():
+				redraw(false,.18)
+	elif event is InputEventScreenDrag and event.index==touch_index and touch_card>=0 and swipe_on and can_touch_card():
+		var node=card_nodes[touch_card]
+		if not touch_dragging and event.position.distance_to(touch_start)>14.0:
+			touch_dragging=true
+			if card_tweens.has(touch_card) and card_tweens[touch_card].is_valid(): card_tweens[touch_card].kill()
+		if touch_dragging:
+			var target=event.position+touch_offset
+			node.position=Vector2(clampf(target.x,75.0,mobile_w-75.0),clampf(target.y,board_top+100.0,board_bottom-90.0))
+			node.rotation=clampf((event.position.x-touch_start.x)*.0008,-.16,.16)
+			node.z_index=235
+			if effects_on: table_effects.drag_position=node.position
+		get_viewport().set_input_as_handled()

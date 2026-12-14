@@ -73,6 +73,8 @@ func play_intro(mobile: bool) -> void:
 		var mat=ShaderMaterial.new()
 		mat.shader=NOIR
 		mat.set_shader_parameter("metal",Vector3(.93,.72,.32) if i>0 else Vector3(.86,.89,.92))
+		mat.set_shader_parameter("figure",i!=1)
+		mat.set_shader_parameter("phase",float(i)*.29)
 		card.material=mat
 		hand.add_child(card)
 		card.modulate.a=0.0

@@ -2,7 +2,13 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.5.1"
+const VERSION = "0.5.2"
+const TutorQuestions=preload("res://src/tutor_questions.gd")
+const Tutor=preload("res://src/tutor_panel.gd")
+var tutor: Control
+var tutor_auto=true
+var tutor_prompted=false
+var live_faces=true
 const Metrics=preload("res://src/metrics.gd")
 var decision_time=0.0
 var decision_running=false
@@ -10,7 +16,7 @@ var decision_hint=false
 var match_decisions: Array=[]
 var clock_label: Label
 var clock_refresh=0.0
-var coach_detail: AcceptDialog
+
 const Salon = preload("res://src/salon.gd")
 var intro_panel: Control
 var history_panel: Control
@@ -173,6 +179,12 @@ func _ready() -> void:
 	ui.add_child(native_update)
 	native_update.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	native_update.hide()
+	tutor=Tutor.new()
+	ui.add_child(tutor)
+	tutor.closed.connect(func(): tutor.hide())
+	tutor.prepare.connect(prepare_tutor_move)
+	tutor.hide()
+	position_tutor()
 	if portrait:
 		get_window().size_changed.connect(request_mobile_resize)
 		refresh_mobile.call_deferred()
@@ -253,10 +265,17 @@ func create_card(c: int) -> Node2D:
 	var mat = ShaderMaterial.new()
 	mat.shader = NOIR
 	mat.set_shader_parameter("metal",Vector3(0.93,0.72,0.32) if int(c/10)%2==1 else Vector3(0.86,0.89,0.92))
+	mat.set_shader_parameter("face_motion",true)
+	mat.set_shader_parameter("figure",Rules.rank(c)>=8)
+	mat.set_shader_parameter("phase",float(c)*.173)
+	mat.set_shader_parameter("life",1.0 if effects_on and live_faces else 0.0)
 	face.material = mat
 	var reverse = ShaderMaterial.new()
 	reverse.shader = NOIR
 	reverse.set_shader_parameter("metal",Vector3(0.93,0.72,0.32))
+	reverse.set_shader_parameter("face_motion",false)
+	reverse.set_shader_parameter("phase",float(c)*.137)
+	reverse.set_shader_parameter("life",1.0 if effects_on else 0.0)
 	back.material = reverse
 	var glow = card_sprite(preload("res://assets/highlight.png"),"Highlight",node)
 	glow.hide()
@@ -651,9 +670,10 @@ func refresh_mobile() -> void:
 	set_mobile_rect(mobile_info,Rect2(18,safe_top+128,mobile_w-36,40))
 	set_mobile_rect(coach_panel,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-12))
 	set_mobile_rect(mobile_footer,Rect2(12,footer_top,mobile_w-24,62))
-	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-225,mobile_w,27))
-	set_mobile_rect(mobile_board_label,Rect2(0,board_top+10,mobile_w,23))
+	set_mobile_rect(mobile_hand_label,Rect2(0,board_bottom-239,mobile_w,27))
+	set_mobile_rect(mobile_board_label,Rect2(0,board_top+5,mobile_w,21))
 	set_mobile_rect(fx,Rect2(12,board_top+153,mobile_w-24,36))
+	position_tutor()
 	if active: redraw(false,.16)
 
 func make_portrait_ui() -> void:
@@ -734,7 +754,7 @@ func make_portrait_ui() -> void:
 	turn_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(turn_text)
 	line.add_child(button("Pista",show_hint))
-	line.add_child(button("Ver",show_coach_detail))
+	line.add_child(button("Tutor",show_coach_detail))
 	read_button = button("Pausa",toggle_reading)
 	line.add_child(read_button)
 	read_button.hide()
@@ -821,7 +841,7 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.5.1",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.5.2",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))
@@ -880,6 +900,7 @@ func toggle_fullscreen() -> void:
 	get_window().mode = Window.MODE_WINDOWED if mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 func show_menu() -> void:
+	if is_instance_valid(tutor): tutor.hide()
 	decision_running=false
 	touch_card=-1
 	touch_index=-1
@@ -898,6 +919,7 @@ func show_menu() -> void:
 	update_ui()
 
 func start_match() -> void:
+	if is_instance_valid(tutor): tutor.hide()
 	generation += 1
 	clear_stage()
 	for t in card_tweens.values():
@@ -1098,8 +1120,11 @@ func schedule_turn(delay: float = .35) -> void:
 		decision_time=0.0
 		decision_hint=false
 		decision_running=true
+		tutor_prompted=false
 		update_ui()
 		save_match()
+		if coach_on and tutor_auto and pace==0:
+			auto_tutor.call_deferred(generation)
 		return
 	busy = true
 	stage("PENSANDO", "El rival evalúa sus opciones antes de jugar." if seats==2 else "%s evalúa sus opciones." % names[turn],names[turn])
@@ -1292,6 +1317,7 @@ func select_card(c: int) -> void:
 	redraw()
 
 func human_play() -> void:
+	if is_instance_valid(tutor) and tutor.visible: return
 	if selected < 0 or choices.is_empty() or busy or turn != 0 or winner >= 0 or menu.visible or rules_panel.visible or (is_instance_valid(settings_panel) and settings_panel.visible): return
 	record_decision(selected,choices[choice_idx])
 	await execute_move(0,selected,choices[choice_idx])
@@ -1356,7 +1382,7 @@ func update_ui() -> void:
 	elif selected>=0:
 		var o = choices[choice_idx]
 		coach_text.text = Rules.card_name(selected)+"\n"+Lesson.explain(selected,o,scores[0],cfg)
-	else: coach_text.text = "Toca una carta y revisa la captura. Puedes pulsar Jugar o lanzarla hacia la mesa." if portrait and swipe_on else "¿Puedes igualar, sumar o iniciar una secuencia? Si no, evita regalar una caída."
+	else: coach_text.text = "¿Qué puedes hacer con tu mano? Piensa primero. Usa Tutor para una pregunta o Pista si necesitas ayuda." if coach_on else "Elige una carta para jugar."
 	if portrait and previous_lesson!=coach_text.text: mobile_lesson_scroll.scroll_vertical=0
 
 func show_hint() -> void:
@@ -1476,10 +1502,12 @@ func load_preferences() -> void:
 			swipe_on=bool(d.get("swipe",true))
 			premium_fx=bool(d.get("premium_fx",true))
 			intro_enabled=bool(d.get("intro",true))
+			tutor_auto=bool(d.get("tutor_auto",true))
+			live_faces=bool(d.get("live_faces",true))
 
 func save_preferences() -> void:
 	var f = FileAccess.open("user://noir_settings.json",FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on,"premium_fx":premium_fx,"intro":intro_enabled}))
+	if f: f.store_string(JSON.stringify({"pace":pace,"fps":fps_limit,"sayings":sayings,"vibration":vibration,"sound":sound_on,"volume":volume_level,"effects":effects_on,"swipe":swipe_on,"premium_fx":premium_fx,"intro":intro_enabled,"tutor_auto":tutor_auto,"live_faces":live_faces}))
 
 func make_settings() -> void:
 	settings_panel = panel_at(ui,Vector4(.5,.5,.5,.5),Vector4(-320,-490,320,490) if portrait else Vector4(-300,-420,300,420))
@@ -1539,13 +1567,23 @@ func make_settings() -> void:
 	var light=CheckButton.new()
 	light.text="Efectos luminosos"
 	light.button_pressed=effects_on
-	light.toggled.connect(func(value: bool): effects_on=value; save_preferences())
+	light.toggled.connect(func(value: bool): effects_on=value; sync_card_effects(); save_preferences())
 	b.add_child(light)
 	var premium=CheckButton.new()
 	premium.text="Efectos de lujo · estelas y brillo"
 	premium.button_pressed=premium_fx
 	premium.toggled.connect(func(value: bool): premium_fx=value; save_preferences())
 	b.add_child(premium)
+	var living=CheckButton.new()
+	living.text="Naipes vivos · figuras y destellos"
+	living.button_pressed=live_faces
+	living.toggled.connect(func(value: bool): live_faces=value; sync_card_effects(); save_preferences())
+	b.add_child(living)
+	var guided=CheckButton.new()
+	guided.text="Preguntas automáticas (ritmo Academia)"
+	guided.button_pressed=tutor_auto
+	guided.toggled.connect(func(value: bool): tutor_auto=value; save_preferences())
+	b.add_child(guided)
 	var opening=CheckButton.new()
 	opening.text="Intro cinematográfica"
 	opening.button_pressed=intro_enabled
@@ -1625,6 +1663,7 @@ func update_result(result: int, code: int, _headers: PackedStringArray, body: Pa
 
 func open_academy() -> void:
 	if not is_instance_valid(academy): return
+	academy.living_cards=live_faces and effects_on
 	academy.open_course(portrait)
 
 func open_update_download() -> void:
@@ -1634,7 +1673,7 @@ func open_update_download() -> void:
 		OS.shell_open(update_link)
 
 func can_touch_card() -> bool:
-	return active and turn==0 and not busy and winner<0 and not menu.visible and not rules_panel.visible and not settings_panel.visible and not victory.visible and (not is_instance_valid(academy) or not academy.visible) and (not is_instance_valid(native_update) or not native_update.visible) and (not is_instance_valid(history_panel) or not history_panel.visible) and (not is_instance_valid(intro_panel) or not intro_panel.visible)
+	return active and turn==0 and not busy and winner<0 and not menu.visible and not rules_panel.visible and not settings_panel.visible and not victory.visible and (not is_instance_valid(academy) or not academy.visible) and (not is_instance_valid(native_update) or not native_update.visible) and (not is_instance_valid(history_panel) or not history_panel.visible) and (not is_instance_valid(intro_panel) or not intro_panel.visible) and (not is_instance_valid(tutor) or not tutor.visible)
 
 func card_at_point(pos: Vector2) -> int:
 	var best=-1
@@ -1714,7 +1753,7 @@ func archive_match(side: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if decision_running and is_instance_valid(menu) and can_touch_card() and (not is_instance_valid(coach_detail) or not coach_detail.visible):
+	if decision_running and is_instance_valid(menu) and can_touch_card() :
 		decision_time+=minf(delta,.10)
 	clock_refresh+=delta
 	if clock_refresh>=.10:
@@ -1735,11 +1774,42 @@ func record_decision(c: int,opt: Dictionary) -> void:
 	Metrics.record("game",data)
 	add_log("Tu decisión · %.1f s · %s%s" % [decision_time,Rules.card_name(c)," · con pista" if decision_hint else ""])
 
+func position_tutor() -> void:
+	if not is_instance_valid(tutor): return
+	if portrait:
+		set_mobile_rect(tutor,Rect2(12,coach_top,mobile_w-24,footer_top-coach_top-12))
+	else:
+		set_mobile_rect(tutor,Rect2(1060,100,520,650))
+
+func auto_tutor(token: int) -> void:
+	if token!=generation or tutor_prompted or not can_touch_card(): return
+	show_coach_detail()
+
 func show_coach_detail() -> void:
-	if is_instance_valid(coach_detail): coach_detail.queue_free()
-	coach_detail=AcceptDialog.new()
-	coach_detail.title="Análisis de la jugada"
-	coach_detail.dialog_text=coach_text.text
-	coach_detail.dialog_autowrap=true
-	add_child(coach_detail)
-	coach_detail.popup_centered(Vector2i(580,370))
+	if not is_instance_valid(tutor): return
+	position_tutor()
+	if not can_touch_card():
+		if active and not menu.visible and not tutor.visible:
+			tutor.open_explanation(coach_text.text)
+		return
+	tutor_prompted=true
+	var question=TutorQuestions.build(hands[0],table,last,is_enemy(0),scores[0],cfg)
+	tutor.open_question(question,profile_id)
+
+func prepare_tutor_move(c: int, opt: Dictionary) -> void:
+	tutor.hide()
+	if not can_touch_card(): return
+	decision_hint=true
+	select_card(c)
+	for i in range(choices.size()):
+		if choices[i].take==opt.take and choices[i].points==opt.points:
+			choice_idx=i
+			break
+	redraw(false,.18)
+
+func sync_card_effects() -> void:
+	for n in card_nodes.values():
+		if not is_instance_valid(n): continue
+		n.get_node("Face").material.set_shader_parameter("life",1.0 if effects_on and live_faces else 0.0)
+		n.get_node("Back").material.set_shader_parameter("life",1.0 if effects_on else 0.0)
+

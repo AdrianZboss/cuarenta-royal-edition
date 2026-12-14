@@ -34,6 +34,7 @@ var answered=false
 var session_results: Array=[]
 var review: Array=[]
 var mobile=true
+var living_cards=true
 var first_try=true
 func _ready() -> void:
 	mouse_filter=Control.MOUSE_FILTER_STOP
@@ -227,6 +228,9 @@ func card(row: HBoxContainer,c: int,interactive: bool,last: bool) -> void:
 	var material_card=ShaderMaterial.new()
 	material_card.shader=NOIR
 	material_card.set_shader_parameter("metal",Vector3(.93,.72,.32) if int(c/10)%2==1 else Vector3(.86,.89,.92))
+	material_card.set_shader_parameter("figure",R.rank(c)>=8)
+	material_card.set_shader_parameter("phase",float(c)*.173)
+	material_card.set_shader_parameter("life",1.0 if living_cards else 0.0)
 	pic.material=material_card
 	pic.mouse_filter=Control.MOUSE_FILTER_STOP if interactive else Control.MOUSE_FILTER_IGNORE
 	col.add_child(pic)
@@ -323,6 +327,7 @@ func dashboard() -> void:
 	var d=M.read_data()
 	var a: Array=d.get("academy",[])
 	metrics_block(a,"Academia",false)
+	metrics_block(d.get("tutor",[]),"Tutor durante partidas",false)
 	metrics_block(d.get("game",[]),"Partidas normales",true)
 	body.add_child(label("El indicador de partidas compara puntos inmediatos y cartas capturadas, no predice todas las estrategias posibles.",19,Color("b9b7b4")))
 	for name in T.TOPICS:

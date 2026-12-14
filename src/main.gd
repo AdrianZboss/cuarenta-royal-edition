@@ -2,7 +2,7 @@ extends Node2D
 const Rules = preload("res://src/rules.gd")
 const Lesson = preload("res://src/lesson.gd")
 const GOLD = Color("e9c77d")
-const VERSION = "0.5.0"
+const VERSION = "0.5.1"
 const Metrics=preload("res://src/metrics.gd")
 var decision_time=0.0
 var decision_running=false
@@ -821,7 +821,7 @@ func make_menu() -> void:
 	var head = text_label("CUARENTA",58,GOLD)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(head)
-	var sub = text_label("Q U I T O   N O I R   /   V 0.5.0",20,GOLD)
+	var sub = text_label("Q U I T O   N O I R   /   V 0.5.1",20,GOLD)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	box.add_child(text_label("El salón privado de naipes ecuatorianos",18))

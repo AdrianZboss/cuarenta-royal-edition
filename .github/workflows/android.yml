@@ -52,16 +52,17 @@ jobs:
           godot --version
       - name: Configurar firma persistente
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIGNING_BUNDLE: ${{ secrets.CUARENTA_ANDROID_SIGNING }}
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_B64" && test -n "$KEYSTORE_PASSWORD" || { echo 'Faltan secretos de firma. Ejecuta el publicador Windows.'; exit 1; }
+          test -n "$SIGNING_BUNDLE" || { echo 'Falta el secreto CUARENTA_ANDROID_SIGNING.'; exit 1; }
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           mkdir -p "$HOME/.config/godot" build
           KEY="$RUNNER_TEMP/cuarenta-release.jks"
           umask 077
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEY"
+          python3 -c 'import os,json,base64,sys; data=json.loads(os.environ["SIGNING_BUNDLE"]); open(sys.argv[1],"wb").write(base64.b64decode(data["keystore_b64"],validate=True))' "$KEY"
+          KEYSTORE_PASSWORD="$(python3 -c 'import os,json; print(json.loads(os.environ["SIGNING_BUNDLE"])["password"])')"
+          echo "::add-mask::$KEYSTORE_PASSWORD"
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
           [resource]
